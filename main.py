@@ -778,7 +778,7 @@ class BingPointsApp(tk.Tk):
 			try:
 				original_handles = self.driver.window_handles
 				self.driver.execute_script("window.open('https://www.bing.com/', '_blank');")
-				time.sleep(1) # Short wait for new tab to open
+				time.sleep(1.5) # Short wait for new tab to open
 				
 				new_tab_handle = [h for h in self.driver.window_handles if h not in original_handles][0]
 				self.driver.switch_to.window(new_tab_handle)
@@ -787,6 +787,7 @@ class BingPointsApp(tk.Tk):
 					EC.presence_of_element_located((By.NAME, "q"))
 				)
 				search_box.send_keys(search_term)
+				time.sleep(random.uniform(0.0, 1.0))
 				search_box.send_keys(Keys.RETURN)
 				self.log_status(f"Searched for '{search_term}'.")
 				time.sleep(random.uniform(3, 5))
