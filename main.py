@@ -266,7 +266,9 @@ class BingPointsApp(tk.Tk):
 		# --- Status Bar ---
 		status_bar = ttk.Frame(self, relief="sunken", padding=(5, 2))
 		status_bar.pack(side="bottom", fill="x")
-		ttk.Label(status_bar, textvariable=self.vars["status"]).pack(side="left", fill="x", expand=True) # Allow status label to expand
+		ttk.Label(status_bar, textvariable=self.vars["status"]).pack(side="left", fill="x", expand=True)
+		self.expand_btn = ttk.Button(status_bar, text=">>", width=4, command=self.open_log_window)
+		self.expand_btn.pack(side="right", padx=(5, 0))
 
 	def update_widget_states(self):
 		"""Enables/disables widgets based on current settings"""
@@ -404,6 +406,129 @@ class BingPointsApp(tk.Tk):
 			except Exception as e:
 				logging.debug(f"Error while prompting to close driver: {e}")
 		self.after(0, _ask)
+
+	def open_log_window(self):
+		"""Opens a separate window showing full log output with search and copy."""
+		log_win = tk.Toplevel(self)
+		log_win.title("Log Viewer - Bing Points Bot")
+		log_win.geometry("700x500")
+		log_win.minsize(400, 300)
+
+		# Top bar: search + copy
+		top_bar = ttk.Frame(log_win)
+		top_bar.pack(fill="x", padx=5, pady=(5, 0))
+
+		search_var = tk.StringVar()
+		search_entry = ttk.Entry(top_bar, textvariable=search_var)
+		search_entry.pack(side="left", fill="x", expand=True, padx=(0, 5))
+		search_entry.insert(0, "Search...")
+
+		def on_search_focus_in(e):
+			if search_entry.get() == "Search...":
+				search_entry.delete(0, "end")
+
+		def on_search_focus_out(e):
+			if not search_entry.get():
+				search_entry.insert(0, "Search...")
+
+		search_entry.bind("<FocusIn>", on_search_focus_in)
+		search_entry.bind("<FocusOut>", on_search_focus_out)
+
+		def clear_search():
+			search_entry.delete(0, "end")
+			search_entry.insert(0, "Search...")
+			log_text.tag_remove("highlight", "1.0", "end")
+
+		clear_btn = ttk.Button(top_bar, text="Clear", width=6, command=clear_search)
+		clear_btn.pack(side="left", padx=(0, 5))
+
+		def copy_logs():
+			log_win.clipboard_clear()
+			log_win.clipboard_append(log_text.get("1.0", "end-1c"))
+			log_win.clipboard_append("")
+			self.log_status("Logs copied to clipboard.")
+
+		copy_btn = ttk.Button(top_bar, text="Copy All", width=8, command=copy_logs)
+		copy_btn.pack(side="left", padx=(0, 5))
+
+		refresh_btn = ttk.Button(top_bar, text="Refresh", width=8, command=lambda: self._refresh_log_text(log_text))
+		refresh_btn.pack(side="left")
+
+		# Search highlight function
+		def search_log():
+			log_text.tag_remove("highlight", "1.0", "end")
+			query = search_var.get().strip()
+			if not query or query == "Search...":
+				return
+			start_pos = "1.0"
+			while True:
+				pos = log_text.search(query, start_pos, stopindex="end", nocase=True)
+				if not pos:
+					break
+				end_pos = f"{pos}+{len(query)}c"
+				log_text.tag_add("highlight", pos, end_pos)
+				start_pos = end_pos
+			log_text.tag_config("highlight", background="yellow", foreground="black")
+
+		search_entry.bind("<KeyRelease>", lambda e: search_log())
+
+		# Text area for log content
+		text_frame = ttk.Frame(log_win)
+		text_frame.pack(fill="both", expand=True, padx=5, pady=5)
+
+		log_text = tk.Text(text_frame, wrap="word", state="disabled", font=("Consolas", 9))
+		log_scrollbar = ttk.Scrollbar(text_frame, orient="vertical", command=log_text.yview)
+		log_text.configure(yscrollcommand=log_scrollbar.set)
+		log_scrollbar.pack(side="right", fill="y")
+		log_text.pack(side="left", fill="both", expand=True)
+
+		log_text.tag_config("highlight", background="yellow", foreground="black")
+
+		self._refresh_log_text(log_text)
+
+		# Auto-refresh every 500ms while window is open
+		auto_refresh_active = True
+
+		def auto_refresh():
+			if not auto_refresh_active:
+				return
+			try:
+				self._refresh_log_text(log_text)
+				query = search_var.get().strip()
+				if query and query != "Search...":
+					search_log()
+			except Exception:
+				pass
+			log_win.after(500, auto_refresh)
+
+		log_win.after(500, auto_refresh)
+
+		def on_log_win_close():
+			auto_refresh_active = False
+			log_win.destroy()
+
+		log_win.protocol("WM_DELETE_WINDOW", on_log_win_close)
+
+	def _refresh_log_text(self, log_text):
+		"""Load log file content into the given Text widget."""
+		for attempt in range(3):
+			try:
+				with open(LOG_FILE, "r", encoding="utf-8") as f:
+					content = f.read()
+				break
+			except (FileNotFoundError, IOError):
+				content = "No log file found. Run the bot to generate logs."
+				break
+			except Exception:
+				if attempt == 2:
+					return
+				time.sleep(0.05)
+
+		log_text.config(state="normal")
+		log_text.delete("1.0", "end")
+		log_text.insert("1.0", content)
+		log_text.see("end")
+		log_text.config(state="disabled")
 
 	def _prompt_for_driver_path(self):
 		"""
