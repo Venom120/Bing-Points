@@ -851,27 +851,42 @@ class BingPointsApp(tk.Tk):
 
 		self.log_status("Checking for special offers...")
 		try:
+			self.driver.switch_to.window(initial_tab)
 			offer = self.find_offer()
-			while offer:
+			while offer and not self.cancel_event.is_set():
 				offer_element, offer_label = offer
 				self.log_status(f"Attempting to click offer: {offer_label}")
 				try:
+					handles_before = self.driver.window_handles
 					offer_element.click()
 					time.sleep(2)
+					handles_after = self.driver.window_handles
+					# Close any new tabs opened by the offer click
+					if len(handles_after) > len(handles_before):
+						for handle in handles_after:
+							if handle not in handles_before:
+								self.driver.switch_to.window(handle)
+								self.driver.close()
+					self.driver.switch_to.window(initial_tab)
 				except Exception as e_click:
 					self.log_status(f"Failed to click offer '{offer_label}': {e_click}", "warn")
-				offer = self.find_offer() # Look for next offer after clicking
+					try:
+						self.driver.switch_to.window(initial_tab)
+					except:
+						pass
+				offer = self.find_offer()
 
 		except Exception as e:
 			self.log_status(f"Error during offer collection -> {e}", "warn")
 
 		finally:
-			# Close current tab and switch back
-			if len(self.driver.window_handles) > 1:
-				self.driver.close()
-			self.driver.switch_to.window(initial_tab)
-			time.sleep(0.5)
-			
+			try:
+				if len(self.driver.window_handles) > 1:
+					self.driver.close()
+				self.driver.switch_to.window(initial_tab)
+			except:
+				pass
+
 		self.log_status("Finished processing offers.")
 
 	def check_leetcode_login_status(self): # check leetcode login status by looking for the `navbar_user_avatar` id anywhere on the headers
@@ -1208,25 +1223,53 @@ class BingPointsApp(tk.Tk):
 			return
 
 		self.log_status("Checking submission result...")
-		results_container = WebDriverWait(self.driver, self.thread_config["timeout"]).until(
+		timeout = self.thread_config["timeout"]
+		pending_xpath = './div/div/div/div[2]/div/div/div/div[1]/div[1]/span'
+
+		def wait_for_pending_container():
+			return WebDriverWait(solution_flyout, timeout).until(
+				EC.presence_of_element_located((By.XPATH, pending_xpath))
+			)
+
+		solution_flyout = WebDriverWait(self.driver, timeout).until(
+			EC.presence_of_element_located((By.XPATH, '//*[@id="qd-content"]/div/div[6]/div[2]'))
+		) # wait for the flyout which contains the solution content to load
+		pending_container = wait_for_pending_container()
+
+		iterations_passed = 0
+		while pending_container and "Pending" in pending_container.text.strip():
+			if iterations_passed > 10:
+				return False
+			self.log_status("Submission is still pending...")
+			time.sleep(2)
+			pending_container = wait_for_pending_container()
+			iterations_passed += 1
+		# if wrong answer is found in the results container, log it and show a message box to the user
+		# by finding h3 element inside solution_flyout
+		try:
+			result_h3 = solution_flyout.find_element(By.TAG_NAME, "h3")
+			if result_h3 and "Wrong Answer" in result_h3.text.strip():
+				self.log_status("Wrong answer submitted!!!", "warn")
+				self.show_info("Leetcode Bot", "Submitted wrong solution. Please submit correct solution manually on Leetcode.")
+				return False
+		except Exception:
+			self.log_status("Successfully submitted solution. Confirming submission result...")
+		results_container = WebDriverWait(self.driver, timeout).until(
 			EC.presence_of_element_located((By.XPATH, '//*[@data-e2e-locator="submission-result"]'))
 		)
-		if results_container:
-			self.log_status("Successfully submitted solution. Confirming submission result...")
-			try:
-				testcase_passed_check = WebDriverWait(results_container, self.thread_config["timeout"]).until(
-					EC.presence_of_element_located((By.XPATH, './../div/span'))
-				)
-				if not testcase_passed_check:
-					self.log_status("Could not find submission result. It may still be processing.", "warn")
-					return False
-				self.log_status(f"Submission result: {testcase_passed_check.text.strip()}")
-			except Exception as e_result:
-				self.log_status(f"Could not retrieve submission result: {e_result}", "warn")
+		if not results_container:
+			self.log_status("Could not find submission result container. It may still be processing.", "warn")
+			return False
+		try:
+			testcase_passed_check = WebDriverWait(results_container, timeout).until(
+				EC.presence_of_element_located((By.XPATH, './../div/span'))
+			)
+			if not testcase_passed_check:
+				self.log_status("Could not find submission result. It may still be processing.", "warn")
 				return False
-		else:
-			self.log_status("Wrong answer submitted!!!", "warn")
-			self.show_info("Leetcode Bot", "Submitted wrong solution. Please submit correct solution manually on Leetcode.")
+			self.log_status(f"Submission result: {testcase_passed_check.text.strip()}")
+		except Exception as e_result:
+			self.log_status(f"Could not retrieve submission result: {e_result}", "warn")
 			return False
 		return True
 
@@ -1328,7 +1371,7 @@ class BingPointsApp(tk.Tk):
 					self.show_info("Leetcode Bot", "Could not click submit button. Please submit a correct solution manually on Leetcode and try again.")
 					return
 				submit_button.click()
-				time.sleep(3)
+				time.sleep(4)
 			except Exception as e_submit:
 				self.log_status(f"Error clicking submit button: {e_submit}", "warn")
 				self.show_info("Leetcode Bot", "Could not click submit button. Please submit a correct solution manually on Leetcode and try again.")
