@@ -493,7 +493,8 @@ class BingPointsApp(tk.Tk):
 			if not auto_refresh_active:
 				return
 			try:
-				self._refresh_log_text(log_text)
+				at_bottom = log_text.yview()[1] >= 1.0 - 1e-6
+				self._refresh_log_text(log_text, auto_scroll=at_bottom)
 				query = search_var.get().strip()
 				if query and query != "Search...":
 					search_log()
@@ -509,7 +510,7 @@ class BingPointsApp(tk.Tk):
 
 		log_win.protocol("WM_DELETE_WINDOW", on_log_win_close)
 
-	def _refresh_log_text(self, log_text):
+	def _refresh_log_text(self, log_text, auto_scroll=True):
 		"""Load log file content into the given Text widget."""
 		for attempt in range(3):
 			try:
@@ -524,10 +525,18 @@ class BingPointsApp(tk.Tk):
 					return
 				time.sleep(0.05)
 
+		current = log_text.get("1.0", "end-1c")
+		if current == content:
+			return
+
 		log_text.config(state="normal")
-		log_text.delete("1.0", "end")
-		log_text.insert("1.0", content)
-		log_text.see("end")
+		if content.startswith(current) and len(content) > len(current):
+			log_text.insert("end", content[len(current):])
+		else:
+			log_text.delete("1.0", "end")
+			log_text.insert("1.0", content)
+		if auto_scroll:
+			log_text.see("end")
 		log_text.config(state="disabled")
 
 	def _prompt_for_driver_path(self):
@@ -636,7 +645,11 @@ class BingPointsApp(tk.Tk):
 				if self.thread_config["do_offers"]:
 					self.log_status("[4/4] Collecting special offers...")
 					self.collect_special_offers(initial_tab)
-					self.driver.switch_to.window(initial_tab)
+					valid_handles = self.driver.window_handles
+					if initial_tab in valid_handles:
+						self.driver.switch_to.window(initial_tab)
+					elif valid_handles:
+						self.driver.switch_to.window(valid_handles[0])
 					self.driver.get("https://www.bing.com/") # Refresh
 					time.sleep(3)
 				else:
@@ -992,11 +1005,18 @@ class BingPointsApp(tk.Tk):
 							if handle not in handles_before:
 								self.driver.switch_to.window(handle)
 								self.driver.close()
-					self.driver.switch_to.window(initial_tab)
+					# Switch to initial_tab if still valid, else pick first available
+					if initial_tab in self.driver.window_handles:
+						self.driver.switch_to.window(initial_tab)
+					elif self.driver.window_handles:
+						self.driver.switch_to.window(self.driver.window_handles[0])
 				except Exception as e_click:
 					self.log_status(f"Failed to click offer '{offer_label}': {e_click}", "warn")
 					try:
-						self.driver.switch_to.window(initial_tab)
+						if initial_tab in self.driver.window_handles:
+							self.driver.switch_to.window(initial_tab)
+						elif self.driver.window_handles:
+							self.driver.switch_to.window(self.driver.window_handles[0])
 					except:
 						pass
 				offer = self.find_offer()
@@ -1006,9 +1026,15 @@ class BingPointsApp(tk.Tk):
 
 		finally:
 			try:
-				if len(self.driver.window_handles) > 1:
-					self.driver.close()
-				self.driver.switch_to.window(initial_tab)
+				current_handles = self.driver.window_handles
+				for h in current_handles:
+					if h != initial_tab:
+						self.driver.switch_to.window(h)
+						self.driver.close()
+				if initial_tab in self.driver.window_handles:
+					self.driver.switch_to.window(initial_tab)
+				elif self.driver.window_handles:
+					self.driver.switch_to.window(self.driver.window_handles[0])
 			except:
 				pass
 
