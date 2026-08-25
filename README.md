@@ -1,21 +1,23 @@
-# Bing Points Bot - Automated Microsoft Rewards Points Collection (GUI Application)
+# Bing Points Bot - Automated Microsoft Rewards & Leetcode Solver (GUI Application)
 
-This project provides a graphical user interface (GUI) application to automate the collection of Microsoft Rewards points. It uses Selenium to control a Microsoft Edge browser instance, performing searches to accumulate points efficiently.
+A Tkinter-based GUI application that automates Microsoft Rewards point collection and Leetcode daily question solving using Selenium with Microsoft Edge.
 
 **Key Features:**
-* **User-Friendly GUI:** Configure settings and run the bot easily through a Tkinter-based interface.
-* **Automated Bing Searches:** Performs a configurable number of searches using trending topics to earn daily search points.
-* **Profile Management:** Uses your existing Microsoft Edge user profile, ensuring you stay logged in and points are credited correctly.
-* **Headless Mode:** Option to run the browser in the background without a visible window.
-* **Cross-Platform:** Designed to work on both Linux and Windows operating systems.
-* **Smart Driver Management:** Automatically attempts to download the correct Edge WebDriver, with a fallback for manual path selection.
+* **User-Friendly GUI:** Configure settings and run the bot through an intuitive Tkinter interface.
+* **Automated Bing Searches:** Performs configurable trending searches from Google Trends to earn daily search points.
+* **Special Offers Collection:** Automatically clicks through available Microsoft Rewards special offers.
+* **Leetcode Daily Solver:** Scrapes user-submitted Python solutions and submits them to solve the daily Leetcode question.
+* **Profile Management:** Uses your existing Microsoft Edge user profile to stay logged in.
+* **Headless Mode:** Run browser searches in the background without a visible window.
+* **Smart Driver Management:** Tries webdriver-manager first, then auto-downloads the matching Edge driver from Microsoft if versions mismatch.
+* **Cross-Platform:** Works on both Linux and Windows.
 
 ---
 
-## ⚠️ Disclaimer & Limitations
+## Disclaimer & Limitations
 
-* **Disclaimer:** This application automates actions that are likely against the Microsoft Terms of Service. Using this bot may lead to the suspension of your Microsoft Rewards account. **Use this software entirely at your own risk.** The creators and contributors are not responsible for any-lost points or banned accounts.
-* **Limitations:** The bot relies on scraping the Bing website. Microsoft can (and does) change its website layout frequently. A change to the website's code can break the bot's ability to find the search bar or read your point balance. If this happens, please [open an issue](https://github.com/Venom120/Bing-Points/issues).
+* **Disclaimer:** This application automates actions likely against the Microsoft Terms of Service. Using this bot may lead to suspension of your Microsoft Rewards account. **Use at your own risk.** The creators are not responsible for lost points or banned accounts.
+* **Limitations:** The bot scrapes Bing/Leetcode websites. Layout changes by Microsoft or Leetcode can break the selectors. If this happens, please [open an issue](https://github.com/Venom120/Bing-Points/issues).
 
 ---
 
@@ -23,124 +25,76 @@ This project provides a graphical user interface (GUI) application to automate t
 
 ### Arch Linux (AUR)
 
-For Arch Linux and its derivatives (like Manjaro), you can install the `bing_points-git` package from the Arch User Repository (AUR). This package builds the latest development version directly from this Git repository.
-
-**Prerequisites:**
-* An AUR helper (e.g., `yay`, `paru`). If you don't have one, you can install `yay` with:
-    ```bash
-    sudo pacman -Sy --needed git base-devel
-    git clone https://aur.archlinux.org/yay.git
-    cd yay
-    makepkg -si
-    ```
-
-**Installation using an AUR helper:**
 ```bash
 yay -S bing_points-git
 ```
 
-This command will:
-
-  * Download the package build files from the AUR.
-  * Resolve and install required dependencies (`python-selenium`, `python-webdriver-manager`) from the official repositories.
-  * Install the application files to `/usr/share/bing_points/`.
-  * Create a desktop entry, allowing you to launch the bot from your application menu.
+This installs the package from AUR, resolves dependencies (`python-selenium`, `python-webdriver-manager`), and creates a desktop entry.
 
 ### Manual Linux Installation
 
-1.  **Prerequisites:**
+**Prerequisites:** `git`, `make`, `python3`, `python3-venv`
 
-      * Ensure you have `git`, `make`, `python3`, and `python3-venv` installed.
-      * On Debian/Ubuntu-based systems:
-        ```bash
-        sudo apt update
-        sudo apt install -y python3 python3-pip python3-venv git make
-        ```
-      * On Arch/Manjaro-based systems:
-        ```bash
-        sudo pacman -Sy python python-pip git make
-        ```
+```bash
+git clone https://github.com/Venom120/Bing-Points.git
+cd Bing-Points
+sudo make install
+```
 
-2.  **Clone the Repository and Install:**
-
-    ```bash
-    git clone https://github.com/Venom120/Bing-Points.git
-    cd Bing-Points
-    sudo make install
-    ```
-
-    The `make install` command will:
-
-      * Copy the application files to `/usr/share/bing_points/`.
-      * Create a Python virtual environment inside `/usr/share/bing_points/`.
-      * Install all necessary Python dependencies (Selenium, etc.) into that venv.
-      * Create a desktop entry for easy launching from your application menu.
+This copies files to `/usr/share/bing_points/`, creates a venv, installs dependencies, and sets up a desktop entry.
 
 ### Windows
 
-1.  **Install Python:**
+1. Install Python 3 from [python.org](https://www.python.org/downloads/) (check "Add Python to PATH").
+2. Clone or download the repository.
+3. Double-click `bing_points.bat` — it creates a venv, installs dependencies, and launches the GUI.
 
-      * Download and install Python 3 from [python.org](https://www.python.org/downloads/).
-      * **Important:** During installation, make sure to check the box that says "Add Python to PATH".
-
-2.  **Download the Project:**
-
-      * Download the project ZIP file from the GitHub repository and extract it, or clone the repository using Git:
-        ```bash
-        git clone https://github.com/Venom120/Bing-Points.git
-        cd Bing-Points
-        ```
-
-3.  **Run the Bot:**
-
-      * Double-click the `bing_points.bat` file.
-      * The batch script will automatically:
-          * Create a Python virtual environment (`.venv`) in the project folder (if it doesn't exist).
-          * Install all required Python dependencies (`selenium`, `webdriver-manager`) into the virtual environment.
-          * Launch the `main.py` GUI application.
-
------
+---
 
 ## Usage
 
 ### Linux
-
-  * **From Application Menu:** After installation, search for "Bing Points Bot" in your application launcher and click to run.
-  * **From Terminal (if manually installed):**
-    ```bash
-    /usr/share/bing_points/bing_points.sh
-    ```
+* **Application Menu:** Search for "Bing Points Bot".
+* **Terminal:**
+  ```bash
+  /usr/share/bing_points/bing_points.sh
+  ```
 
 ### Windows
+* Double-click `bing_points.bat`.
 
-  * **From File Explorer:** Navigate to the project directory and double-click `bing_points.bat`.
+### GUI Settings
 
-**Using the GUI:**
+1. **Edge Path Settings:**
+   * **Profile Path:** Your Edge user data directory.
+     * Windows: `%LOCALAPPDATA%\Microsoft\Edge\User Data`
+     * Linux: `~/.config/microsoft-edge/`
+     * Must be logged into your Microsoft account in this profile.
+   * **Driver Path:** Path to `msedgedriver`. Auto-downloaded if not set or version mismatches.
+   * **Binary Path:** Path to `msedge.exe` if not in a standard location.
 
-Once the application launches:
+2. **Bot Settings:**
+   * **Run Headless:** Run browser in background (disabled for Leetcode).
+   * **Perform Searches:** Earn points via trending searches.
+   * **Collect Offers:** Click through special rewards offers.
+   * **Leetcode Bot:** Solve the daily Leetcode question automatically.
 
-1.  ** Edge Path Settings:**
+3. **Controls:**
+   * **Save Settings:** Persists configuration to `config.json`.
+   * **Run Bot:** Starts automation; status bar shows progress.
+   * **Cancel:** Stop a running bot session.
+   * **Log Viewer (>>):** View, search, and copy full log output.
 
-      * **Profile Path:** This is crucial. Click "Browse" and select your Microsoft Edge user data directory. This is typically found at:
-          * **Windows:** `%LOCALAPPDATA%\Microsoft\Edge\User Data`
-          * **Linux:** `~/.config/microsoft-edge/`
-          * *Note: Select the main `User Data` or `microsoft-edge` folder, or a specific profile folder like `Default` or `Profile 1`.*
-          * **You must be logged into your Microsoft account in the Edge profile you select.**
-      * **Driver Path (Optional):** The bot will attempt to automatically download the correct `msedgedriver`. If it fails, you will be prompted to manually select the driver.
-      * **Binary Path (Optional):** If your Microsoft Edge executable is not in a standard location, you can specify its path here.
+---
 
-2.  **Bot Settings:**
+## How Driver Management Works
 
-      * **Run Headless (in background):** If checked, the Edge browser will run without a visible window.
-      * **Perform Searches:** If checked, the bot will perform trending searches to earn points.
-      * **Collect Offers:** This feature is currently disabled and will be available in a future update.
+1. **webdriver-manager** is tried first (cached or freshly downloaded).
+2. If that fails, the bot auto-downloads the correct `msedgedriver` version matching your installed Edge browser from `msedgedriver.microsoft.com`.
+3. The downloaded driver is extracted to a temp directory and moved to your configured `driver_path`.
+4. If no valid driver path is configured, you'll be prompted to select one manually.
 
-3.  **Controls:**
-
-      * **Save Settings:** Saves your current configuration to `config.json`.
-      * **Run Bot:** Starts the automation process. The status bar at the bottom will show progress.
-
------
+---
 
 ## Contributing
 

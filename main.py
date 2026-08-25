@@ -1,10 +1,15 @@
 from cProfile import label
 import os
+import re
 import json
 import time
 import random
 import logging
+import subprocess
 import threading
+import zipfile
+import shutil
+import urllib.request
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, font
 from typing import Literal
@@ -24,6 +29,7 @@ from selenium.common.exceptions import SessionNotCreatedException, StaleElementR
 # --- Constants ---
 CONFIG_FILE = "config.json"
 LOG_FILE = "bing_points.log"
+EDGE_DRIVER_BASE_URL = "https://msedgedriver.microsoft.com"
 
 # --- Default Configuration ---
 DEFAULT_CONFIG = {
@@ -71,6 +77,131 @@ def setup_logging():
 	root_logger.addHandler(fh)
 	root_logger.addHandler(sh)
 	root_logger.info("Logging initialized.")
+
+# --- Driver Management ---
+def get_edge_version(binary_path=None):
+	"""Gets the installed Edge browser version."""
+	try:
+		if os.name == 'nt':  # Windows - use registry
+			cmd = ["cmd", "/c", "reg query", "HKEY_CURRENT_USER\\Software\\Microsoft\\Edge\\BLBeacon", "/v", "version"]
+			result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+			if result.returncode == 0:
+				for line in result.stdout.splitlines():
+					match = re.search(r"(\d+\.\d+\.\d+\.\d+)", line)
+					if match:
+						return match.group(1)
+		else:  # Linux
+			cmd = ["microsoft-edge-stable", "--version"]
+			result = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+			if result.returncode == 0:
+				match = re.search(r"(\d+\.\d+\.\d+\.\d+)", result.stdout)
+				if match:
+					return match.group(1)
+	except Exception as e:
+		logging.error(f"Failed to get Edge version: {e}")
+	return None
+
+def get_local_driver_version(driver_path):
+	"""Gets the version of the locally installed msedgedriver."""
+	try:
+		result = subprocess.run([driver_path, "--version"], capture_output=True, text=True, timeout=10)
+		if result.returncode == 0:
+			match = re.search(r"(\d+\.\d+\.\d+\.\d+)", result.stdout)
+			if match:
+				return match.group(1)
+	except Exception as e:
+		logging.debug(f"Failed to get local driver version: {e}")
+	return None
+
+def download_edge_driver(version, target_driver_path):
+	"""Downloads and installs the Edge driver for the given version to the target path."""
+	try:
+		driver_name = "msedgedriver.exe" if os.name == 'nt' else "msedgedriver"
+		temp_dir = os.path.join(os.path.expanduser("~"), ".tmp_edge_driver")
+		os.makedirs(temp_dir, exist_ok=True)
+		
+		if os.name == 'nt':  # Windows
+			zip_name = "edgedriver_win64.zip"
+		else:  # Linux
+			zip_name = "edgedriver_linux64.zip"
+		
+		download_url = f"{EDGE_DRIVER_BASE_URL}/{version}/{zip_name}"
+		zip_path = os.path.join(temp_dir, zip_name)
+		
+		logging.info(f"Downloading Edge driver from: {download_url}")
+		urllib.request.urlretrieve(download_url, zip_path)
+		logging.info(f"Downloaded to: {zip_path}")
+		
+		# Extract the zip
+		logging.info("Extracting driver...")
+		with zipfile.ZipFile(zip_path, 'r') as zip_ref:
+			zip_ref.extractall(temp_dir)
+		
+		# Clean up zip file
+		os.remove(zip_path)
+		
+		# Find the driver executable
+		source_path = None
+		for root, dirs, files in os.walk(temp_dir):
+			if driver_name in files:
+				source_path = os.path.join(root, driver_name)
+				break
+		
+		if not source_path:
+			logging.error("Driver executable not found after extraction")
+			return None
+		
+		# Ensure target directory exists
+		target_dir = os.path.dirname(target_driver_path)
+		if target_dir and not os.path.exists(target_dir):
+			os.makedirs(target_dir, exist_ok=True)
+		
+		# Remove existing driver if present
+		if os.path.exists(target_driver_path):
+			os.remove(target_driver_path)
+		
+		# Move to target
+		shutil.move(source_path, target_driver_path)
+		logging.info(f"Driver moved to: {target_driver_path}")
+		
+		# Clean up temp directory
+		try:
+			shutil.rmtree(temp_dir)
+		except Exception:
+			pass
+		
+		return target_driver_path
+		
+	except Exception as e:
+		logging.error(f"Failed to download driver: {e}")
+		return None
+
+def ensure_edge_driver(binary_path=None, driver_path=None):
+	"""Ensures we have the correct Edge driver version. Returns the driver path."""
+	# Get the Edge version
+	edge_version = get_edge_version(binary_path)
+	if not edge_version:
+		logging.warning("Could not determine Edge version")
+		return None
+	
+	logging.info(f"Edge browser version: {edge_version}")
+	
+	# Check if user has a driver path configured and if it matches
+	if driver_path and os.path.exists(driver_path):
+		local_version = get_local_driver_version(driver_path)
+		if local_version:
+			logging.info(f"Local driver version: {local_version}")
+			if local_version == edge_version:
+				logging.info("Local driver version matches Edge version")
+				return driver_path
+			else:
+				logging.info(f"Version mismatch. Updating driver from {local_version} to {edge_version}")
+		else:
+			logging.warning("Could not determine local driver version, downloading fresh")
+	
+	# Download the correct version
+	logging.info(f"Downloading Edge driver version {edge_version}...")
+	return download_edge_driver(edge_version, driver_path)
 
 # --- Main Application Class ---
 class BingPointsApp(tk.Tk):
@@ -757,29 +888,44 @@ class BingPointsApp(tk.Tk):
 				edge_options.binary_location = cfg["binary_path"]
 			elif cfg["binary_path"] and not os.path.exists(cfg["binary_path"]):
 				# If path is given but invalid, it's an error
-				error_msg = f"Binary path is set but invalid (file not found):\n{cfg['binary_path']}"
+				error_msg = f"Binary path is set but invalid/not found):\n{cfg['binary_path']}"
 				self.show_error("Binary Path Error", error_msg)
 				raise Exception(error_msg)
 			
 			# Initialize the driver service
 			service = None
+			
+			# Priority 1: Try webdriver-manager
 			try:
 				self.log_status("Attempting driver install via webdriver-manager...")
 				service = Service(EdgeChromiumDriverManager().install())
 				self.log_status("webdriver-manager successful.")
-			
-			# Catch ALL exceptions from webdriver-manager
 			except Exception as e_manager: 
-				self.log_status(f"webdriver-manager failed: {e_manager}. Trying saved path.")
-				
+				self.log_status(f"webdriver-manager failed: {e_manager}", "warn")
+			
+			# Priority 2: Auto-download matching driver
+			if not service:
+				try:
+					self.log_status("Attempting auto-download of Edge driver...")
+					drivers_path = ensure_edge_driver(cfg.get("binary_path"), cfg.get("driver_path"))
+					if drivers_path and os.path.exists(drivers_path):
+						self.log_status(f"Auto-downloaded driver found: {drivers_path}")
+						service = Service(executable_path=drivers_path)
+					else:
+						self.log_status("Auto-download failed or driver not found.", "warn")
+				except Exception as e_download:
+					self.log_status(f"Auto-download failed: {e_download}", "warn")
+			
+			# Priority 3: Use user-configured driver path
+			if not service:
 				user_driver_path = cfg.get("driver_path")
-				if not user_driver_path or not os.path.exists(user_driver_path):
-					self.log_status("User-defined driver path is also invalid. Prompting user.")
-					self.after(0, self._prompt_for_driver_path) # Schedule prompt on main thread
-					return None # Stop the current bot run
-				
-				self.log_status(f"Using saved driver path: {user_driver_path}")
-				service = Service(executable_path=user_driver_path)
+				if user_driver_path and os.path.exists(user_driver_path):
+					self.log_status(f"Using saved driver path: {user_driver_path}")
+					service = Service(executable_path=user_driver_path)
+				else:
+					self.log_status("No valid driver path configured. Prompting user.")
+					self.after(0, self._prompt_for_driver_path)
+					return None
 
 			if not service:
 				self.log_status("Could not initialize driver service.")
@@ -816,7 +962,7 @@ class BingPointsApp(tk.Tk):
 		try:
 			self.driver.get("https://www.bing.com/rewards/panelflyout")
 			points_element = WebDriverWait(self.driver, self.thread_config["timeout"]).until(
-				EC.presence_of_element_located((By.XPATH, '//*[@id="bingRewards"]/div/div[1]/div[1]/div/div[1]/span'))
+				EC.presence_of_element_located((By.XPATH, '//*[@id="bingRewards"]/div/div[1]/div[1]/a/div/div[1]/span'))
 			)
 			points_str = points_element.text.replace(',', '')
 			return int(points_str)
@@ -1263,34 +1409,44 @@ class BingPointsApp(tk.Tk):
 						else:
 							python_tabs = [tab for tab in all_code_tabs if "python" in tab.text.strip().lower() or "python3" in tab.text.strip().lower()]
 							if not python_tabs:
-								self.log_status("No Python tab found in this solution post, trying next post if available.", "warn")
-								continue
-							selected_tab = python_tabs[-1]
-							python_code_block = None
-							try:
-								selected_tab.click()
-								time.sleep(1)  # wait for code block to switch to python if it's not already
-							except Exception:
-								pass
-							# try to locate a python code block after selecting the last Python tab
-							try:
-								solution_tab_div = selected_tab.find_element(By.XPATH, './../../div[2]/div') # the div which contains the code block for this tab
-								python_code_block = extract_last_python_block(solution_tab_div)
-								if not python_code_block:
-									self.log_status("Python code block not found in the last Python tab, trying next post if available.", "warn")
+								self.log_status("No Python tab found in this solution post, looking for Python code block without tabs.", "warn")
+								solution_text = extract_last_python_block(block_divs)
+								if solution_text:
+									if "class solution:" in solution_text.lower() \
+										and "return" in solution_text.lower():
+										self.log_status("Found a Python code block without tabs, using it as the solution.")
+									else:
+										self.log_status("Python code block found but does not appear to contain a valid solution, trying next post if available.", "warn")
+										continue
+								else:
+									self.log_status("No Python code block found in this solution post, trying next post if available.", "warn")
 									continue
-								if "class solution:" not in python_code_block \
-									and "return" not in python_code_block: # crude check to see if it's actually a code block with a solution or just some text that has python syntax highlighting for some reason, if it's the latter continue searching other tabs
-									self.log_status("Last Python tab does not appear to contain a valid solution, trying next post if available.", "warn")
-									continue
-							except Exception:
-								python_code_block = None
+							else:
+								selected_tab = python_tabs[-1]
+								solution_text = None
+								try:
+									selected_tab.click()
+									time.sleep(1)  # wait for code block to switch to python if it's not already
+								except Exception:
+									pass
+								# try to locate a python code block after selecting the last Python tab
+								try:
+									solution_tab_div = selected_tab.find_element(By.XPATH, './../../div[2]/div') # the div which contains the code block for this tab
+									solution_text = extract_last_python_block(solution_tab_div)
+									if not solution_text:
+										self.log_status("Python code block not found in the last Python tab, trying next post if available.", "warn")
+										continue
+									if "class solution:" not in solution_text \
+										and "return" not in solution_text: # crude check to see if it's actually a code block with a solution or just some text that has python syntax highlighting for some reason, if it's the latter continue searching other tabs
+										self.log_status("Last Python tab does not appear to contain a valid solution, trying next post if available.", "warn")
+										continue
+								except Exception:
+									solution_text = None
 
-						if not python_code_block:
+						if not solution_text:
 							self.log_status("No Python code block found in this solution post, trying next post if available.", "warn")
 							continue
 
-						solution_text = python_code_block
 					except Exception as e_code:
 						self.log_status(f"Error extracting code block text: {e_code}", "warn")
 						solution_text = None
@@ -1329,13 +1485,9 @@ class BingPointsApp(tk.Tk):
 			self.log_status("Driver not available. Cannot paste solution.", "warn")
 			return False
 		try:
-			editor_locators = [
-				(By.XPATH, '//*[@id="editor"]/div[2]/div[1]/div/div/div[1]/div[2]/div[1]/div[5]'),
-				(By.CSS_SELECTOR, ".monaco-editor"),
-				(By.XPATH, '//*[@id="editor"]/div[2]//div[@role="textbox"]'),
-				(By.CSS_SELECTOR, "#editor [contenteditable='true']"),
-			]
-			editor_flyout = self.wait_for_any(editor_locators, self.thread_config["timeout"], "editor textbox")
+			editor_flyout = WebDriverWait(self.driver, self.thread_config["timeout"]).until(
+				EC.presence_of_element_located((By.CSS_SELECTOR, ".monaco-editor"))
+			)
 			if not editor_flyout:
 				return False
 			self.driver.execute_script("arguments[0].scrollIntoView({block: 'center'});", editor_flyout)
@@ -1460,7 +1612,7 @@ class BingPointsApp(tk.Tk):
 				return
 			# "Daily Challenge" link in the navbar
 			daily_link_button = WebDriverWait(self.driver, self.thread_config["timeout"]).until(
-				EC.element_to_be_clickable((By.XPATH, "//*[@id='leetcode-navbar']/div[1]/div/div/div[3]/button/a"))
+				EC.element_to_be_clickable((By.XPATH, "//*[@id='leetcode-navbar']/div[1]/div/div/button/a"))
 			)
 			time.sleep(1) # small delay before clicking
 			if not daily_link_button:
