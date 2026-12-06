@@ -1,4 +1,4 @@
-"""agent-browser engine with the CLI mocked. Run: .venv/Scripts/python -m unittest test_agent_browser"""
+"""agent-browser engine with the CLI mocked. Run: .venv/Scripts/python -m unittest tests.test_agent_browser"""
 import subprocess
 import threading
 import unittest

@@ -1,5 +1,5 @@
 .venv/
 __pycache__/
 *.pyc
-bing_points.log
+app/bing_points.log
 .serena/

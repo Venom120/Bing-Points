@@ -9,8 +9,9 @@ from tkinter import ttk, filedialog, messagebox
 from typing import Literal
 
 # --- Constants ---
-CONFIG_FILE = "config.json"
-LOG_FILE = "bing_points.log"
+APP_DIR = os.path.dirname(os.path.abspath(__file__))  # config and log live next to main.py, wherever it is started from
+CONFIG_FILE = os.path.join(APP_DIR, "config.json")
+LOG_FILE = os.path.join(APP_DIR, "bing_points.log")
 ENGINES = {"selenium": "selenium_backend", "agent_browser": "agent_browser_backend"}
 
 # --- Default Configuration ---

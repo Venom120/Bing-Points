@@ -7,5 +7,6 @@
     "timeout": 10,
     "do_searches": true,
     "do_offers": true,
-    "do_leetcode": true
+    "do_leetcode": true,
+    "agent_browser_installed": true
 }

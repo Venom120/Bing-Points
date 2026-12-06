@@ -1,4 +1,4 @@
-"""Run: .venv/Scripts/python -m unittest test_leetcode"""
+"""Run: .venv/Scripts/python -m unittest tests.test_leetcode"""
 import unittest
 from unittest import mock
 

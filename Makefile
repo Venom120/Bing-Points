@@ -2,15 +2,15 @@
 
 run:
 	python -m venv .venv
-	source .venv/bin/activate && pip install -r req.txt
-	source .venv/bin/activate && python main.py
+	source .venv/bin/activate && pip install -r app/req.txt
+	source .venv/bin/activate && cd app && python main.py
 
 install:
 	rm -rf /usr/share/bing_points
 	mkdir /usr/share/bing_points
 	
-	cp main.py req.txt bing_points.sh bing_points.desktop /usr/share/bing_points/
-	for d in common selenium_backend agent_browser_backend; do mkdir /usr/share/bing_points/$$d && cp $$d/*.py /usr/share/bing_points/$$d/; done
+	cp app/main.py app/req.txt app/bing_points.sh app/bing_points.desktop /usr/share/bing_points/
+	for d in common selenium_backend agent_browser_backend; do mkdir /usr/share/bing_points/$$d && cp app/$$d/*.py /usr/share/bing_points/$$d/; done
 	
 	cd /usr/share/bing_points && python -m venv .venv
 	cd /usr/share/bing_points && source .venv/bin/activate && pip install -r req.txt

@@ -15,6 +15,28 @@ A Tkinter-based GUI application that automates Microsoft Rewards point collectio
 
 ---
 
+## How It Works (High Level)
+
+```mermaid
+flowchart LR
+  U[User] --> UI["main.py: Tk GUI + engine switch"]
+  UI --> CFG[(config.json)]
+  UI -->|engine = selenium| S[selenium_backend]
+  UI -->|engine = agent_browser| A[agent_browser_backend]
+  S --> L[common: LeetCode public API]
+  A --> L
+  S -->|WebDriver| E[Microsoft Edge, your profile]
+  A -->|agent-browser CLI| E
+  E --> B[Bing Rewards]
+  E --> LC[LeetCode]
+```
+
+* `main.py` is the only entry point. It owns the GUI, `config.json` and the log; it imports the chosen engine only when you run.
+* Every engine exposes `run(config, log, cancel_event, ui)`, so the GUI never depends on an engine's internals.
+* Both engines use your existing Edge profile, so you stay signed in.
+
+---
+
 ## Disclaimer & Limitations
 
 * **Disclaimer:** This application automates actions likely against the Microsoft Terms of Service. Using this bot may lead to suspension of your Microsoft Rewards account. **Use at your own risk.** The creators are not responsible for lost points or banned accounts.
@@ -48,7 +70,7 @@ This copies files to `/usr/share/bing_points/`, creates a venv, installs depende
 
 1. Install Python 3 from [python.org](https://www.python.org/downloads/) (check "Add Python to PATH").
 2. Clone or download the repository.
-3. Double-click `bing_points.bat` — it installs dependencies and launches the GUI.
+3. Double-click `app/bing_points.bat` — it installs dependencies and launches the GUI.
 
 ### agent-browser engine (optional)
 
@@ -58,7 +80,7 @@ Needs [Node.js](https://nodejs.org/) and Microsoft Edge. Install the CLI yoursel
 npm i -g agent-browser
 ```
 
-No `msedgedriver` and no extra browser download are needed.
+No `msedgedriver` and no extra browser download are needed. See the [agent-browser README](app/agent_browser_backend/README.md) before the first run.
 
 ---
 
@@ -72,7 +94,7 @@ No `msedgedriver` and no extra browser download are needed.
   ```
 
 ### Windows
-* Double-click `bing_points.bat`.
+* Double-click `app/bing_points.bat`.
 
 ### GUI Settings
 
@@ -99,11 +121,14 @@ No `msedgedriver` and no extra browser download are needed.
 
 ---
 
-## The agent-browser Engine
+## Engines
 
-* **Close Edge first:** every Edge window using the selected profile must be closed, or the run stops with a profile error.
-* **Signing in:** sign in with your normal Edge before running. Google refuses sign-in inside an automated browser. If a sign-in or human check appears, solve it yourself in the bot's window and press **Yes**; the bot never solves it.
-* **Leetcode:** an already solved day is skipped. Otherwise up to 3 solutions are submitted until one is accepted, and your streak is shown in the status bar.
+| Engine | Best for | Details |
+|--------|----------|---------|
+| Selenium (default) | Established path, drives the real LeetCode page | [selenium_backend/README.md](app/selenium_backend/README.md) |
+| agent-browser | No driver to manage, API-based LeetCode, streak and skip-if-solved | [agent_browser_backend/README.md](app/agent_browser_backend/README.md) |
+
+Each engine README has its own logic diagrams, requirements and known limits.
 
 ---
 
@@ -111,33 +136,39 @@ No `msedgedriver` and no extra browser download are needed.
 
 | Path | Contents |
 |------|----------|
-| `main.py` | Single entry point and GUI |
-| `common/` | Leetcode public API, shared by both engines |
-| `selenium_backend/` | Selenium engine and driver management |
-| `agent_browser_backend/` | agent-browser engine, with its `PLAN.md` and `TODO.md` |
+| `app/main.py` | Single entry point and GUI |
+| `app/common/` | Leetcode public API, shared by both engines |
+| `app/selenium_backend/` | Selenium engine and driver management |
+| `app/agent_browser_backend/` | agent-browser engine |
+| `app/` (other files) | `req.txt`, `config.json` and the launch scripts (`bing_points.bat`, `.sh`, `.desktop`) |
+| `tests/` | Unit tests |
 
-Each engine exposes `run(config, log, cancel_event, ui)` and is imported only when selected.
+To add an engine, create a folder with such a `run` and register it in `ENGINES` in `app/main.py`.
 
 Tests:
 
 ```bash
-python -m unittest test_leetcode test_engine test_agent_browser
+python -m unittest tests.test_leetcode tests.test_engine tests.test_agent_browser tests.test_driver_update
 ```
 
 ---
 
-## How Driver Management Works (Selenium)
+## Status & Roadmap
 
-1. **webdriver-manager** is tried first (cached or freshly downloaded).
-2. If that fails, the bot auto-downloads the correct `msedgedriver` version matching your installed Edge browser from `msedgedriver.microsoft.com`.
-3. The downloaded driver is extracted to a temp directory and moved to your configured `driver_path`.
-4. If no valid driver path is configured, you'll be prompted to select one manually.
+Selenium is the default engine. agent-browser is newer and covers the same tasks plus extras (streak display, skip if already solved, retry on Wrong Answer).
+
+Help wanted, especially testing on your own setup:
+
+* Run agent-browser headless against Bing searches and special offers (offers were not found live to verify the selectors).
+* Check Cloudflare behavior in headless mode on your network.
+* Compare both engines on your machine, to decide whether agent-browser should become the default.
+* Verify the Selenium engine's LeetCode page selectors; they may be outdated.
 
 ---
 
 ## Contributing
 
-Contributions are welcome\! If you'd like to help improve the bot, please feel free to:
+Contributions are welcome! If you'd like to help improve the bot, please feel free to:
 
   * [Open an issue](https://github.com/Venom120/Bing-Points/issues) to report a bug or suggest a new feature.
   * Fork the repository and submit a pull request with your changes.
@@ -147,3 +178,9 @@ When contributing, please try to:
   * Write clear and descriptive commit messages.
   * Ensure your code works on both Linux and Windows.
   * Address any potential breakages (e.g., if you are updating selectors, explain why the new ones are more robust).
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE).

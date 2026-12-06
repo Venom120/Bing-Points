@@ -21,17 +21,17 @@ package() {
   cd "$srcdir/Bing-Points"
 
   # Install the desktop entry
-  install -Dm644 bing_points.desktop "$pkgdir/usr/share/applications/bing_points.desktop"
+  install -Dm644 app/bing_points.desktop "$pkgdir/usr/share/applications/bing_points.desktop"
 
   # Install the main Python script
-  install -Dm755 main.py "$pkgdir/usr/share/bing_points/main.py"
+  install -Dm755 app/main.py "$pkgdir/usr/share/bing_points/main.py"
   local f
-  for f in common/*.py selenium_backend/*.py agent_browser_backend/*.py; do
-    install -Dm644 "$f" "$pkgdir/usr/share/bing_points/$f"
+  for f in app/common/*.py app/selenium_backend/*.py app/agent_browser_backend/*.py; do
+    install -Dm644 "$f" "$pkgdir/usr/share/bing_points/${f#app/}"
   done
   
   # Install the shell script, then patch it to remove venv activation
-  install -Dm755 bing_points.sh "$pkgdir/usr/share/bing_points/bing_points.sh"
+  install -Dm755 app/bing_points.sh "$pkgdir/usr/share/bing_points/bing_points.sh"
   
   # Patch the .sh script for the AUR build
   # 1. Set the correct CD path

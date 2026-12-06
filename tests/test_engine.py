@@ -1,4 +1,4 @@
-"""Engine switch. Run: .venv/Scripts/python -m unittest test_engine"""
+"""Engine switch. Run: .venv/Scripts/python -m unittest tests.test_engine"""
 import json
 import os
 import tempfile
