@@ -9,7 +9,16 @@ MAX_SOLUTIONS = 3
 CHECK_POLLS = 30
 RATE_LIMIT_RETRIES = 2
 
-CHALLENGE_JS = "document.title.startsWith('Just a moment')"
+# Ready = Leetcode answers our API calls. The page itself may still show a Cloudflare
+# "Just a moment" screen in headless mode, which does not block the signed-in API.
+READY_JS = """(async () => {
+	try {
+		const r = await fetch('/graphql/', {method: 'POST', headers: {'Content-Type': 'application/json'},
+			body: JSON.stringify({query: '{ userStatus { isSignedIn } }'})});
+		const j = await r.json();
+		return !!(j.data && j.data.userStatus);
+	} catch (e) { return false; }
+})()"""
 STATE_QUERY = """{
 	userStatus { isSignedIn }
 	activeDailyCodingChallengeQuestion { date link userStatus question { questionId titleSlug } }
@@ -101,17 +110,27 @@ def solve_daily(browser, log):
 	return "failed"
 
 
-def run(browser, config, log, ui):
-	url = f"{LEETCODE_URL}/problemset/"
+def show_window(browser, url):
+	"""Opens url in a visible window, restarting a headless browser if needed."""
 	if browser.headed:
 		browser.open(url)
 	else:
-		browser.start(url, headed=True)  # Leetcode needs a visible window
+		browser.start(url, headed=True)
+
+
+def run(browser, config, log, ui):
+	url = f"{LEETCODE_URL}/problemset/"
+	headed = not config["headless"]  # submitting needs no window: the endpoints are called from inside the page
+	if browser.headed == headed:
+		browser.open(url)
+	else:
+		browser.start(url, headed=headed)
 
 	timeout = max(config["timeout"], 30)
-	ready = f"location.hostname === 'leetcode.com' && document.readyState !== 'loading' && !{CHALLENGE_JS}"
+	ready = READY_JS
 	if not browser.wait_for(ready, timeout):
-		# a human check is only ever solved by the user
+		# a human check is only ever solved by the user, who needs a window
+		show_window(browser, url)
 		if not ui.confirm("Leetcode check", "Leetcode is not ready (possibly a human check).\nSolve it in the browser window, then press Yes."):
 			return
 		if not browser.wait_for(ready, timeout):
@@ -119,7 +138,7 @@ def run(browser, config, log, ui):
 			return
 
 	if not get_state(browser)["userStatus"]["isSignedIn"]:
-		browser.open(f"{LEETCODE_URL}/accounts/login/")
+		show_window(browser, f"{LEETCODE_URL}/accounts/login/")
 		if not ui.confirm("Leetcode sign-in", "Sign in to Leetcode in the bot's browser window, then press Yes."):
 			return
 		browser.open(url)

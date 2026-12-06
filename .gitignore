@@ -2,3 +2,4 @@
 __pycache__/
 *.pyc
 bing_points.log
+.serena/

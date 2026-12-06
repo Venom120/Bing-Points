@@ -85,8 +85,8 @@ No `msedgedriver` and no extra browser download are needed.
    * **Binary Path:** Path to `msedge.exe` if not in a standard location.
 
 2. **Bot Settings:**
-   * **Browser Engine:** `selenium` or `agent_browser`. Stored as `engine` in `config.json` when you save.
-   * **Run Headless:** Run browser in background (the Leetcode Bot always uses a visible window).
+   * **Browser Engine:** a switch in the Browser box, Selenium on the left, agent-browser on the right. Stored as `engine` in `config.json` when you save. The switch turns red and an **Install** button appears if agent-browser is not installed. The app checks at startup and saves the result as `agent_browser_installed`; once it is `true` the check is skipped.
+   * **Run Headless:** Run browser in background (Selenium's Leetcode Bot always uses a visible window; agent-browser follows this setting and only opens a window when you must sign in or pass a check).
    * **Perform Searches:** Earn points via trending searches.
    * **Collect Offers:** Click through special rewards offers.
    * **Leetcode Bot:** Solve the daily Leetcode question automatically.

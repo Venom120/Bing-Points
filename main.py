@@ -24,7 +24,8 @@ DEFAULT_CONFIG = {
 	"do_searches": True,
 	"do_offers": False,
 	"do_leetcode": False,
-	"engine": "selenium"
+	"engine": "selenium",
+	"agent_browser_installed": False
 }
 
 # --- Logging Setup ---
@@ -61,6 +62,51 @@ def setup_logging():
 	root_logger.addHandler(sh)
 	root_logger.info("Logging initialized.")
 
+class ToggleSwitch(ttk.Frame):
+	"""Two-sided switch: `left` and `right` are (value, label) pairs. The track colour is set by the caller."""
+	WIDTH, HEIGHT = 46, 22
+
+	def __init__(self, parent, variable, left, right, command):
+		super().__init__(parent)
+		self.variable, self.left, self.right, self.command = variable, left, right, command
+		self.color = "#9aa0a6"
+		self.left_label = ttk.Label(self, text=left[1], cursor="hand2")
+		self.canvas = tk.Canvas(self, width=self.WIDTH, height=self.HEIGHT, highlightthickness=0, cursor="hand2")
+		self.right_label = ttk.Label(self, text=right[1], cursor="hand2")
+		self.left_label.pack(side="left", padx=(0, 6))
+		self.canvas.pack(side="left")
+		self.right_label.pack(side="left", padx=(6, 0))
+		self.left_label.bind("<Button-1>", lambda e: self.select(left[0]))
+		self.right_label.bind("<Button-1>", lambda e: self.select(right[0]))
+		self.canvas.bind("<Button-1>", lambda e: self.select(left[0] if self.is_right() else right[0]))
+		variable.trace_add("write", lambda *args: self.redraw())
+		self.redraw()
+
+	def is_right(self):
+		return self.variable.get() == self.right[0]
+
+	def select(self, value):
+		self.variable.set(value)
+		self.command()
+
+	def set_color(self, color):
+		self.color = color
+		self.redraw()
+
+	def redraw(self):
+		w, h, c = self.WIDTH, self.HEIGHT, self.canvas
+		c.delete("all")
+		c.create_oval(0, 0, h, h, fill=self.color, outline=self.color)
+		c.create_oval(w - h, 0, w, h, fill=self.color, outline=self.color)
+		c.create_rectangle(h / 2, 0, w - h / 2, h, fill=self.color, outline=self.color)
+		x = w - h + 2 if self.is_right() else 2
+		c.create_oval(x, 2, x + h - 4, h - 2, fill="white", outline="")
+		bold = ("TkDefaultFont", 9, "bold")
+		normal = ("TkDefaultFont", 9)
+		self.left_label.config(font=normal if self.is_right() else bold)
+		self.right_label.config(font=bold if self.is_right() else normal)
+
+
 # --- Main Application Class ---
 class BingPointsApp(tk.Tk):
 	"""
@@ -70,8 +116,8 @@ class BingPointsApp(tk.Tk):
 	def __init__(self):
 		super().__init__()
 		self.title("Bing Points Bot")
-		self.geometry("700x450")
-		self.minsize(700, 450)
+		self.geometry("700x520")
+		self.minsize(700, 520)
 		
 		# Prevent resizing
 		self.resizable(True, True)
@@ -88,12 +134,14 @@ class BingPointsApp(tk.Tk):
 			"do_offers": tk.BooleanVar(value=self.config.get("do_offers")),
 			"do_leetcode": tk.BooleanVar(value=self.config.get("do_leetcode")),
 			"engine": tk.StringVar(value=self.config.get("engine")),
+			"agent_browser_installed": tk.BooleanVar(value=self.config.get("agent_browser_installed")),
 			"status": tk.StringVar(value="Ready. Fill settings and click Run.")
 		}
 		
 		self.closer = None  # set by the running engine
 		self.summary = ""
 		self.cancel_event = threading.Event()  # Event to signal cancellation from UI
+		self._detect_agent_browser()
 		self.create_widgets()
 
 	def load_config(self):
@@ -161,9 +209,10 @@ class BingPointsApp(tk.Tk):
 		main_frame.pack(fill="both", expand=True)
 		main_frame.columnconfigure(0, weight=1) # Allow main_frame's column to expand
 		main_frame.rowconfigure(0, weight=0) # Path Settings row
-		main_frame.rowconfigure(1, weight=1) # Bot Settings row (can expand vertically)
-		main_frame.rowconfigure(2, weight=0) # Info Note row
-		main_frame.rowconfigure(3, weight=0) # Controls row
+		main_frame.rowconfigure(1, weight=0) # Browser row
+		main_frame.rowconfigure(2, weight=1) # Bot Settings row (can expand vertically)
+		main_frame.rowconfigure(3, weight=0) # Info Note row
+		main_frame.rowconfigure(4, weight=0) # Controls row
 
 		# --- Path Settings ---
 		path_frame = ttk.LabelFrame(main_frame, text="Edge Path Settings", padding="10")
@@ -174,15 +223,24 @@ class BingPointsApp(tk.Tk):
 		self.driver_path_widgets = self.create_path_entry(path_frame, "Driver Path:", "driver_path", self.select_driver_path, 1)
 		self.create_path_entry(path_frame, "Binary Path:", "binary_path", self.select_binary_path, 2)
 
+		# --- Browser ---
+		browser_frame = ttk.LabelFrame(main_frame, text="Browser", padding="10")
+		browser_frame.grid(row=1, column=0, sticky="ew", pady=5)
+
+		self.headless_checkbutton = ttk.Checkbutton(browser_frame, text="Run Headless (in background)", variable=self.vars["headless"])
+		self.headless_checkbutton.pack(side="left", padx=5)
+		ttk.Label(browser_frame, text="Browser Engine:").pack(side="left", padx=(20, 5))
+		self.engine_switch = ToggleSwitch(browser_frame, self.vars["engine"], ("selenium", "Selenium"), ("agent_browser", "agent-browser"), self.update_widget_states)
+		self.engine_switch.pack(side="left", padx=5)
+		self.install_button = ttk.Button(browser_frame, text="Install", command=self.install_agent_browser)
+
 		# --- Bot Settings ---
 		settings_frame = ttk.LabelFrame(main_frame, text="Bot Settings", padding="10")
-		settings_frame.grid(row=1, column=0, sticky="ew", pady=5) # Use grid for settings_frame
+		settings_frame.grid(row=2, column=0, sticky="ew", pady=5) # Use grid for settings_frame
 		# Options
 		options_frame = ttk.Frame(settings_frame)
 		options_frame.pack(fill="x", expand=True) # Allow options_frame to expand
 
-		self.headless_checkbutton = ttk.Checkbutton(options_frame, text="Run Headless (in background)", variable=self.vars["headless"])
-		self.headless_checkbutton.pack(side="left", padx=5) # Headless option
 		ttk.Checkbutton(options_frame, text="Perform Searches", variable=self.vars["do_searches"], command=self.update_widget_states).pack(side="left", padx=5) # Search option
 		ttk.Checkbutton(options_frame, text="Collect Offers", variable=self.vars["do_offers"], command=self.update_widget_states).pack(side="left", padx=5) # Collect Offers option
 		ttk.Checkbutton(options_frame, text="Leetcode Bot", variable=self.vars["do_leetcode"], command=self.update_widget_states).pack(side="left", padx=5) # Leetcode Bot option
@@ -199,14 +257,9 @@ class BingPointsApp(tk.Tk):
 		ttk.Label(numeric_frame, text="Page Timeout (sec):").pack(side="left", padx=5)
 		ttk.Spinbox(numeric_frame, from_=5, to=60, width=5, textvariable=self.vars["timeout"]).pack(side="left", padx=5)
 
-		ttk.Label(numeric_frame, text="Browser Engine:").pack(side="left", padx=5)
-		engine_box = ttk.Combobox(numeric_frame, values=list(ENGINES), width=14, state="readonly", textvariable=self.vars["engine"])
-		engine_box.pack(side="left", padx=5)
-		engine_box.bind("<<ComboboxSelected>>", lambda e: self.update_widget_states())
-
 		# --- Info Note ---
 		info_labels = ttk.Frame(main_frame)
-		info_labels.grid(row=2, column=0, sticky="ew", pady=5)
+		info_labels.grid(row=3, column=0, sticky="ew", pady=5)
 		info_labels.columnconfigure(0, weight=1)
 
 		self.microsoft_info_line = ttk.Frame(info_labels)
@@ -242,7 +295,7 @@ class BingPointsApp(tk.Tk):
 
 		# --- Controls ---
 		control_frame = ttk.Frame(main_frame)
-		control_frame.grid(row=3, column=0, sticky="ew", pady=5) # Use grid for control_frame
+		control_frame.grid(row=4, column=0, sticky="ew", pady=5) # Use grid for control_frame
 		control_frame.columnconfigure(0, weight=1) # Allow space between buttons to expand
 		# Ensure we have columns for spacing and buttons
 		control_frame.grid_columnconfigure(1, weight=0)
@@ -271,9 +324,21 @@ class BingPointsApp(tk.Tk):
 	def update_widget_states(self):
 		"""Enables/disables widgets based on current settings"""
 		# Only Selenium needs msedgedriver
-		driver_state = "disabled" if self.vars["engine"].get() == "agent_browser" else "normal"
+		agent = self.vars["engine"].get() == "agent_browser"
 		for widget in self.driver_path_widgets:
-			widget.config(state=driver_state)
+			widget.config(state="disabled" if agent else "normal")
+
+		# Switch colour: grey for Selenium, green when agent-browser is ready, red when it is missing
+		installed = self.vars["agent_browser_installed"].get()
+		self.engine_switch.set_color("#9aa0a6" if not agent else "#2e9e4f" if installed else "#d93025")
+		if agent and not installed:
+			self.install_button.pack(side="left", padx=5)
+		else:
+			self.install_button.pack_forget()
+
+		# One headless setting for every task. Selenium's Leetcode needs a window, so it does not count there.
+		uses_headless = self.vars["do_searches"].get() or self.vars["do_offers"].get() or (agent and self.vars["do_leetcode"].get())
+		self.headless_checkbutton.config(state="normal" if uses_headless else "disabled")
 
 		# Handle search count spinbox state
 		if self.vars["do_searches"].get():
@@ -285,7 +350,7 @@ class BingPointsApp(tk.Tk):
 
 		# Handle Microsoft info visibility and headless checkbox state
 		if self.vars["do_searches"].get() or self.vars["do_offers"].get():
-			# Show Microsoft info and enable headless checkbox
+			# Show Microsoft info
 			self.update_mixed_text(
 				self.microsoft_info_line,
 				self.microsoft_info_labels,
@@ -296,11 +361,9 @@ class BingPointsApp(tk.Tk):
 					("black", "account in the Edge profile you select.")
 				]
 			)
-			self.headless_checkbutton.config(state="normal")
 		else:
-			# Hide Microsoft info and disable headless checkbox
+			# Hide Microsoft info
 			self.update_mixed_text(self.microsoft_info_line, self.microsoft_info_labels, [])
-			self.headless_checkbutton.config(state="disabled")
 
 		# Handle Leetcode info visibility
 		if self.vars["do_leetcode"].get():
@@ -601,6 +664,47 @@ class BingPointsApp(tk.Tk):
 		finally:
 			# Schedule the UI update on the main thread to avoid race conditions.
 			self.after(0, self._finalize_run)
+
+	# --- agent-browser install status ---
+	def _detect_agent_browser(self):
+		"""Checks at startup unless an earlier check already saved 'installed'."""
+		if self.vars["agent_browser_installed"].get():
+			return
+		from agent_browser_backend.cli import find_cli
+		self._set_installed(bool(find_cli()))
+
+	def _set_installed(self, installed):
+		"""Updates the status and saves only this key, not the other unsaved settings."""
+		self.vars["agent_browser_installed"].set(installed)
+		try:
+			with open(CONFIG_FILE, "r") as f:
+				saved = json.load(f)
+		except (OSError, json.JSONDecodeError):
+			saved = {}
+		saved["agent_browser_installed"] = installed
+		try:
+			with open(CONFIG_FILE, "w") as f:
+				json.dump(saved, f, indent=4)
+		except OSError as e:
+			logging.error(f"Could not save agent-browser status: {e}")
+
+	def install_agent_browser(self):
+		self.install_button.config(state="disabled", text="Installing...")
+		threading.Thread(target=self._install_worker, daemon=True).start()
+
+	def _install_worker(self):
+		from agent_browser_backend.cli import install_cli
+		path, error = install_cli(self.log_status)
+		self.after(0, lambda: self._install_done(path, error))
+
+	def _install_done(self, path, error):
+		self.install_button.config(state="normal", text="Install")
+		if path:
+			self._set_installed(True)
+			self.log_status("agent-browser installed.")
+			self.update_widget_states()
+		else:
+			self.show_error("Install failed", error)
 
 	# --- Services used by the engines ---
 	def set_closer(self, closer):

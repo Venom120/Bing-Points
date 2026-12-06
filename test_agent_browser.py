@@ -168,6 +168,22 @@ class LeetcodeFlowTests(unittest.TestCase):
 		self.assertEqual(fake.posted, [])
 		ui.confirm.assert_called_once()
 
+	def test_headless_setting_is_respected(self):
+		b = mock.MagicMock()
+		b.headed = None
+		with mock.patch.object(leetcode, "_fetch", FakeLeetcode(status="Finish")):
+			leetcode.run(b, CONFIG, mock.Mock(), mock.MagicMock())
+		b.start.assert_called_once_with(mock.ANY, headed=False)
+
+	def test_signed_out_headless_run_opens_a_window_for_the_user(self):
+		b = mock.MagicMock()
+		b.headed = False
+		ui = mock.MagicMock()
+		ui.confirm.return_value = False
+		with mock.patch.object(leetcode, "_fetch", FakeLeetcode(signed_in=False)):
+			leetcode.run(b, CONFIG, mock.Mock(), ui)
+		self.assertEqual(b.start.call_args_list[-1], mock.call(mock.ANY, headed=True))
+
 	def test_solved_run_shows_streak(self):
 		ui = mock.MagicMock()
 		with mock.patch.object(leetcode, "_fetch", FakeLeetcode(status="Finish")):

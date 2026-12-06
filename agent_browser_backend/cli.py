@@ -32,18 +32,11 @@ def find_cli():
 	return path if path.lower().endswith(".exe") else None
 
 
-def ensure_cli(ui, log):
-	"""Returns the CLI path, offering to install it. None if it stays unavailable."""
-	path = find_cli()
-	if path:
-		return path
+def install_cli(log):
+	"""Runs the npm install. Returns (path, "") on success or (None, error text)."""
 	npm = shutil.which("npm")
 	if not npm:
-		ui.show_error("agent-browser missing", f"Install Node.js, then run:\n{INSTALL_COMMAND}")
-		return None
-	if not ui.confirm("agent-browser missing", f"agent-browser is not installed.\n\nRun '{INSTALL_COMMAND}' now?"):
-		log(f"agent-browser not installed. Run: {INSTALL_COMMAND}", "warn")
-		return None
+		return None, f"Install Node.js, then run:\n{INSTALL_COMMAND}"
 	log("Installing agent-browser...")
 	try:
 		result = subprocess.run([npm, "i", "-g", "agent-browser"], capture_output=True, text=True,
@@ -52,8 +45,25 @@ def ensure_cli(ui, log):
 	except (OSError, subprocess.TimeoutExpired) as e:
 		failure = str(e)
 	path = None if failure else find_cli()
+	if path:
+		return path, ""
+	return None, f"Could not install agent-browser. Run manually:\n{INSTALL_COMMAND}\n\n{failure}"
+
+
+def ensure_cli(ui, log):
+	"""Returns the CLI path, offering to install it. None if it stays unavailable."""
+	path = find_cli()
+	if path:
+		return path
+	if not shutil.which("npm"):
+		ui.show_error("agent-browser missing", f"Install Node.js, then run:\n{INSTALL_COMMAND}")
+		return None
+	if not ui.confirm("agent-browser missing", f"agent-browser is not installed.\n\nRun '{INSTALL_COMMAND}' now?"):
+		log(f"agent-browser not installed. Run: {INSTALL_COMMAND}", "warn")
+		return None
+	path, error = install_cli(log)
 	if not path:
-		ui.show_error("Install failed", f"Could not install agent-browser. Run manually:\n{INSTALL_COMMAND}\n\n{failure}")
+		ui.show_error("Install failed", error)
 	return path
 
 

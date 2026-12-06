@@ -17,10 +17,13 @@ class EngineSwitchTests(unittest.TestCase):
 		patcher.start()
 		self.addCleanup(patcher.stop)
 
-	def app(self, saved):
+	def app(self, saved, found=None):
+		"""found: what the startup check for agent-browser sees (None = not installed)."""
 		with open(self.path, "w") as f:
 			json.dump(saved, f)
-		app = main.BingPointsApp()
+		with mock.patch("agent_browser_backend.cli.find_cli", return_value=found) as find:
+			app = main.BingPointsApp()
+		self.find = find
 		app.withdraw()
 		self.addCleanup(app.destroy)
 		return app
@@ -43,6 +46,79 @@ class EngineSwitchTests(unittest.TestCase):
 		self.assertEqual(self.driver_states(app), ["disabled", "disabled"])
 		app.save_config()
 		self.assertEqual(app.load_config()["engine"], "agent_browser")
+
+	def installed_in_file(self):
+		with open(self.path) as f:
+			return json.load(f).get("agent_browser_installed")
+
+	def test_startup_skips_check_when_already_installed(self):
+		self.app({"agent_browser_installed": True})
+		self.find.assert_not_called()
+
+	def test_startup_check_saves_installed(self):
+		app = self.app({}, found="ab.exe")
+		self.assertTrue(app.vars["agent_browser_installed"].get())
+		self.assertTrue(self.installed_in_file())
+
+	def test_startup_check_saves_missing_and_checks_again_next_time(self):
+		app = self.app({})
+		self.assertFalse(app.vars["agent_browser_installed"].get())
+		self.assertFalse(self.installed_in_file())
+		self.app({"agent_browser_installed": False})
+		self.find.assert_called_once()
+
+	def test_saving_the_check_keeps_other_unsaved_settings_out(self):
+		app = self.app({"num_searches": 5})
+		app.vars["num_searches"].set(20)
+		app._set_installed(True)
+		with open(self.path) as f:
+			self.assertEqual(json.load(f)["num_searches"], 5)
+
+	def test_install_button_and_red_switch_only_when_missing_and_toggled(self):
+		app = self.app({})
+		self.assertEqual(app.install_button.winfo_manager(), "")  # selenium side: hidden
+		app.engine_switch.select("agent_browser")
+		self.assertEqual(app.install_button.winfo_manager(), "pack")
+		self.assertEqual(app.engine_switch.color, "#d93025")
+		app.engine_switch.select("selenium")
+		self.assertEqual(app.install_button.winfo_manager(), "")
+
+	def test_installed_agent_browser_shows_green_and_no_button(self):
+		app = self.app({}, found="ab.exe")
+		app.engine_switch.select("agent_browser")
+		self.assertEqual(app.install_button.winfo_manager(), "")
+		self.assertEqual(app.engine_switch.color, "#2e9e4f")
+
+	def test_install_done_saves_status_and_hides_button(self):
+		app = self.app({"engine": "agent_browser"})
+		self.assertEqual(app.install_button.winfo_manager(), "pack")
+		app._install_done("ab.exe", "")
+		self.assertTrue(self.installed_in_file())
+		self.assertEqual(app.install_button.winfo_manager(), "")
+
+	def test_failed_install_keeps_button(self):
+		app = self.app({"engine": "agent_browser"})
+		with mock.patch.object(app, "show_error") as error:
+			app._install_done(None, "boom")
+		error.assert_called_once()
+		self.assertFalse(self.installed_in_file())
+		self.assertEqual(app.install_button.winfo_manager(), "pack")
+
+	def test_clicking_either_side_selects_it(self):
+		app = self.app({})
+		switch = app.engine_switch
+		app.deiconify()  # events are only delivered to mapped widgets
+		app.update()
+		switch.canvas.event_generate("<Button-1>", x=5, y=5)
+		self.assertEqual(app.vars["engine"].get(), "agent_browser")
+		switch.left_label.event_generate("<Button-1>", x=2, y=2)
+		self.assertEqual(app.vars["engine"].get(), "selenium")
+
+	def test_one_headless_setting_covers_leetcode_with_agent_browser(self):
+		app = self.app({"do_searches": False, "do_offers": False, "do_leetcode": True})
+		self.assertEqual(str(app.headless_checkbutton.cget("state")), "disabled")  # Selenium's Leetcode needs a window
+		app.engine_switch.select("agent_browser")
+		self.assertEqual(str(app.headless_checkbutton.cget("state")), "normal")
 
 	def test_run_uses_selected_engine(self):
 		app = self.app({})
