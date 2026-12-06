@@ -10,6 +10,7 @@ install:
 	mkdir /usr/share/bing_points
 	
 	cp main.py req.txt bing_points.sh bing_points.desktop /usr/share/bing_points/
+	for d in common selenium_backend agent_browser_backend; do mkdir /usr/share/bing_points/$$d && cp $$d/*.py /usr/share/bing_points/$$d/; done
 	
 	cd /usr/share/bing_points && python -m venv .venv
 	cd /usr/share/bing_points && source .venv/bin/activate && pip install -r req.txt

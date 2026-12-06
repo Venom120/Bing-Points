@@ -1,6 +1,6 @@
 import os
 import json
-from main import get_edge_version, get_local_driver_version, download_edge_driver
+from selenium_backend.driver import get_edge_version, get_local_driver_version, download_edge_driver
 
 def main():
     with open("config.json", "r") as f:

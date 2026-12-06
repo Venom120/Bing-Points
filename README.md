@@ -1,15 +1,16 @@
 # Bing Points Bot - Automated Microsoft Rewards & Leetcode Solver (GUI Application)
 
-A Tkinter-based GUI application that automates Microsoft Rewards point collection and Leetcode daily question solving using Selenium with Microsoft Edge.
+A Tkinter-based GUI application that automates Microsoft Rewards point collection and Leetcode daily question solving in Microsoft Edge, with a choice of two browser engines: Selenium or [agent-browser](https://github.com/vercel-labs/agent-browser).
 
 **Key Features:**
 * **User-Friendly GUI:** Configure settings and run the bot through an intuitive Tkinter interface.
 * **Automated Bing Searches:** Performs configurable trending searches from Google Trends to earn daily search points.
 * **Special Offers Collection:** Automatically clicks through available Microsoft Rewards special offers.
-* **Leetcode Daily Solver:** Scrapes user-submitted Python solutions and submits them to solve the daily Leetcode question.
+* **Leetcode Daily Solver:** Fetches user-submitted Python3 solutions from Leetcode's public API and submits one to solve the daily question.
+* **Two Engines:** Switch between Selenium (default) and agent-browser in the GUI.
 * **Profile Management:** Uses your existing Microsoft Edge user profile to stay logged in.
 * **Headless Mode:** Run browser searches in the background without a visible window.
-* **Smart Driver Management:** Tries webdriver-manager first, then auto-downloads the matching Edge driver from Microsoft if versions mismatch.
+* **Smart Driver Management (Selenium):** Tries webdriver-manager first, then auto-downloads the matching Edge driver from Microsoft if versions mismatch.
 * **Cross-Platform:** Works on both Linux and Windows.
 
 ---
@@ -17,7 +18,7 @@ A Tkinter-based GUI application that automates Microsoft Rewards point collectio
 ## Disclaimer & Limitations
 
 * **Disclaimer:** This application automates actions likely against the Microsoft Terms of Service. Using this bot may lead to suspension of your Microsoft Rewards account. **Use at your own risk.** The creators are not responsible for lost points or banned accounts.
-* **Limitations:** The bot scrapes Bing/Leetcode websites. Layout changes by Microsoft or Leetcode can break the selectors. If this happens, please [open an issue](https://github.com/Venom120/Bing-Points/issues).
+* **Limitations:** The bot relies on Bing/Leetcode pages and undocumented Leetcode endpoints. Changes by Microsoft or Leetcode can break it. If this happens, please [open an issue](https://github.com/Venom120/Bing-Points/issues).
 
 ---
 
@@ -47,7 +48,17 @@ This copies files to `/usr/share/bing_points/`, creates a venv, installs depende
 
 1. Install Python 3 from [python.org](https://www.python.org/downloads/) (check "Add Python to PATH").
 2. Clone or download the repository.
-3. Double-click `bing_points.bat` — it creates a venv, installs dependencies, and launches the GUI.
+3. Double-click `bing_points.bat` — it installs dependencies and launches the GUI.
+
+### agent-browser engine (optional)
+
+Needs [Node.js](https://nodejs.org/) and Microsoft Edge. Install the CLI yourself, or accept the app's offer to do it on first run:
+
+```bash
+npm i -g agent-browser
+```
+
+No `msedgedriver` and no extra browser download are needed.
 
 ---
 
@@ -69,12 +80,13 @@ This copies files to `/usr/share/bing_points/`, creates a venv, installs depende
    * **Profile Path:** Your Edge user data directory.
      * Windows: `%LOCALAPPDATA%\Microsoft\Edge\User Data`
      * Linux: `~/.config/microsoft-edge/`
-     * Must be logged into your Microsoft account in this profile.
-   * **Driver Path:** Path to `msedgedriver`. Auto-downloaded if not set or version mismatches.
+     * Must be logged into your Microsoft account (and Leetcode, for the Leetcode Bot) in this profile. Both engines use it.
+   * **Driver Path:** Selenium only. Path to `msedgedriver`. Auto-downloaded if not set or version mismatches.
    * **Binary Path:** Path to `msedge.exe` if not in a standard location.
 
 2. **Bot Settings:**
-   * **Run Headless:** Run browser in background (disabled for Leetcode).
+   * **Browser Engine:** `selenium` or `agent_browser`. Stored as `engine` in `config.json` when you save.
+   * **Run Headless:** Run browser in background (the Leetcode Bot always uses a visible window).
    * **Perform Searches:** Earn points via trending searches.
    * **Collect Offers:** Click through special rewards offers.
    * **Leetcode Bot:** Solve the daily Leetcode question automatically.
@@ -87,7 +99,34 @@ This copies files to `/usr/share/bing_points/`, creates a venv, installs depende
 
 ---
 
-## How Driver Management Works
+## The agent-browser Engine
+
+* **Close Edge first:** every Edge window using the selected profile must be closed, or the run stops with a profile error.
+* **Signing in:** sign in with your normal Edge before running. Google refuses sign-in inside an automated browser. If a sign-in or human check appears, solve it yourself in the bot's window and press **Yes**; the bot never solves it.
+* **Leetcode:** an already solved day is skipped. Otherwise up to 3 solutions are submitted until one is accepted, and your streak is shown in the status bar.
+
+---
+
+## Project Layout
+
+| Path | Contents |
+|------|----------|
+| `main.py` | Single entry point and GUI |
+| `common/` | Leetcode public API, shared by both engines |
+| `selenium_backend/` | Selenium engine and driver management |
+| `agent_browser_backend/` | agent-browser engine, with its `PLAN.md` and `TODO.md` |
+
+Each engine exposes `run(config, log, cancel_event, ui)` and is imported only when selected.
+
+Tests:
+
+```bash
+python -m unittest test_leetcode test_engine test_agent_browser
+```
+
+---
+
+## How Driver Management Works (Selenium)
 
 1. **webdriver-manager** is tried first (cached or freshly downloaded).
 2. If that fails, the bot auto-downloads the correct `msedgedriver` version matching your installed Edge browser from `msedgedriver.microsoft.com`.

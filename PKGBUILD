@@ -7,6 +7,7 @@ arch=('any')
 url="https://github.com/Venom120/Bing-Points"
 license=('MIT')
 depends=('python' 'python-selenium' 'python-webdriver-manager')
+optdepends=('npm: needed by the agent_browser engine')
 makedepends=('git')
 source=("git+$url.git")
 md5sums=('SKIP')
@@ -24,6 +25,10 @@ package() {
 
   # Install the main Python script
   install -Dm755 main.py "$pkgdir/usr/share/bing_points/main.py"
+  local f
+  for f in common/*.py selenium_backend/*.py agent_browser_backend/*.py; do
+    install -Dm644 "$f" "$pkgdir/usr/share/bing_points/$f"
+  done
   
   # Install the shell script, then patch it to remove venv activation
   install -Dm755 bing_points.sh "$pkgdir/usr/share/bing_points/bing_points.sh"
