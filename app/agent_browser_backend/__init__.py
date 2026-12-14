@@ -2,6 +2,8 @@
 import os
 import shutil
 
+from common import edge_profile
+
 from . import bing, leetcode
 from .cli import AgentBrowser, BrowserError, Cancelled, ensure_cli
 
@@ -32,7 +34,9 @@ def run(config, log, cancel_event, ui):
 	if not profile or not os.path.isdir(profile):
 		ui.show_error("Profile Error", f"Profile path is invalid or not set:\n{profile}")
 		return
-	browser = AgentBrowser(path, edge, profile, cancel_event)
+	user_data_dir, profile_directory = edge_profile.resolve(profile)
+	log(f"Using Edge profile: {profile_directory or 'last used'} (user data: {user_data_dir})")
+	browser = AgentBrowser(path, edge, user_data_dir, cancel_event, profile_directory)
 	ui.set_closer(browser.close)
 	try:
 		if config["do_searches"] or config["do_offers"]:

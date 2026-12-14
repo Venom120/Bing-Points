@@ -2,6 +2,7 @@
 import logging
 import os
 import random
+import re
 import time
 
 import pyperclip
@@ -15,6 +16,7 @@ from selenium.webdriver.edge.service import Service
 from webdriver_manager.microsoft import EdgeChromiumDriverManager
 from selenium.common.exceptions import SessionNotCreatedException, TimeoutException
 
+from common import edge_profile
 from common.leetcode_api import fetch_python_solution, get_daily_question
 from .driver import ensure_edge_driver
 
@@ -83,11 +85,17 @@ class SeleniumBot:
 
 				# --- 3. Perform Searches ---
 				if self.thread_config["do_searches"]:
-					self.log_status("[3/4] Performing trending searches...")
-					self.perform_trending_searches(initial_tab)
-					self.driver.switch_to.window(initial_tab)
-					self.driver.get("https://www.bing.com/") # Refresh
-					time.sleep(2)
+					progress = self.get_search_progress()
+					if progress:
+						self.log_status(f"Search points before: {progress['earned']}/{progress['cap']}")
+					if progress and progress["earned"] >= progress["cap"]:
+						self.log_status("Daily search points already earned. Skipping searches.", "warn")
+					else:
+						self.log_status("[3/4] Performing trending searches...")
+						self.perform_trending_searches(initial_tab)
+						self.driver.switch_to.window(initial_tab)
+						self.driver.get("https://www.bing.com/") # Refresh
+						time.sleep(2)
 				else:
 					self.log_status("[3/4] Skipping searches.")
 
@@ -178,12 +186,16 @@ class SeleniumBot:
 			
 			edge_options.add_argument("user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) edge/119.0.0.0 Safari/537.36")
 			
-			# Use user-selected profile path
+			# Use user-selected profile path. A profile folder (e.g. "Profile 2") needs
+			# its parent as --user-data-dir, or Edge opens a nested, unsigned profile.
 			if not cfg["profile_path"] or not os.path.exists(cfg["profile_path"]):
 				error_msg = f"Profile path is invalid or not set:\n{cfg['profile_path']}"
 				self.show_error("Profile Error", error_msg)
 				raise Exception(error_msg) # This will be caught by the outer catch
-			edge_options.add_argument(f"--user-data-dir={cfg['profile_path']}") 
+			user_data_dir, profile_directory = edge_profile.resolve(cfg["profile_path"])
+			edge_options.add_argument(f"--user-data-dir={user_data_dir}")
+			if profile_directory:
+				edge_options.add_argument(f"--profile-directory={profile_directory}") 
 
 			# Use user-selected binary location (if provided)
 			if cfg["binary_path"] and os.path.exists(cfg["binary_path"]):
@@ -280,6 +292,26 @@ class SeleniumBot:
 				return 0
 		finally:
 			self.driver.switch_to.default_content()
+
+	def get_search_progress(self):
+		"""Today's search points from the flyout page as {"earned", "cap"}, or None."""
+		if not self.driver:
+			return None
+		try:
+			self.driver.get("https://www.bing.com/rewards/panelflyout")
+			text = self.driver.execute_script(
+				"const el = document.querySelector('#bingRewards'); return (el || document.body).innerText;")
+		except Exception as e:
+			self.log_status(f"Could not read today's search points: {e}", "warn")
+			return None
+		section = re.search(r"SEARCH ON MICROSOFT BING(.{0,300})", text or "", re.I | re.S)
+		if not section:
+			return None
+		earned = re.search(r"You earned (\d+) points", section.group(1), re.I)
+		cap = re.search(r"up to (\d+) Rewards points daily", section.group(1), re.I)
+		if not cap:
+			return None
+		return {"earned": int(earned.group(1)) if earned else 0, "cap": int(cap.group(1))}
 
 
 	def get_trending_searches(self):

@@ -68,10 +68,11 @@ def ensure_cli(ui, log):
 
 
 class AgentBrowser:
-	def __init__(self, path, executable, profile, cancel_event):
+	def __init__(self, path, executable, profile, cancel_event, profile_directory=None):
 		self.path = path
 		self.executable = executable
 		self.profile = profile
+		self.profile_directory = profile_directory  # a profile inside `profile`, e.g. "Profile 2"
 		self.cancel_event = cancel_event
 		self.headed = None  # None = no browser open
 
@@ -82,9 +83,9 @@ class AgentBrowser:
 			raise Cancelled()
 		command = [self.path, "--session", SESSION, "--json", *options, *args]
 		# Output goes to a file: the background daemon can inherit pipes and keep them open.
-		with tempfile.TemporaryFile() as out:
+		with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
 			try:
-				subprocess.run(command, input=(stdin or "").encode("utf-8"), stdout=out, stderr=subprocess.DEVNULL,
+				subprocess.run(command, input=(stdin or "").encode("utf-8"), stdout=out, stderr=err,
 					timeout=timeout, creationflags=NO_WINDOW)
 			except subprocess.TimeoutExpired:
 				raise BrowserError(f"agent-browser {args[0]} timed out after {timeout}s")
@@ -92,18 +93,25 @@ class AgentBrowser:
 				raise BrowserError(f"Could not run agent-browser: {e}")
 			out.seek(0)
 			text = out.read().decode("utf-8", errors="replace").strip()
+			err.seek(0)
+			stderr = err.read().decode("utf-8", errors="replace").strip()
+		if stderr:
+			# The daemon reports profile changes, launch warnings and relaunches here only.
+			logging.debug(f"agent-browser {args[0]} stderr: {stderr}")
 		try:
 			reply = json.loads(text.splitlines()[-1])
 		except (ValueError, IndexError):
-			raise BrowserError(f"agent-browser {args[0]} gave no valid response")
+			raise BrowserError(f"agent-browser {args[0]} gave no valid response" + (f": {stderr[-500:]}" if stderr else ""))
 		if not reply.get("success"):
-			raise BrowserError(f"agent-browser {args[0]}: {reply.get('error')}")
+			raise BrowserError(f"agent-browser {args[0]}: {reply.get('error') or stderr[-500:]}")
 		return reply.get("data") or {}
 
 	def start(self, url, headed):
 		"""(Re)launches the browser on the configured profile and opens url."""
 		self.close()
 		options = ["--executable-path", self.executable, "--profile", self.profile]
+		if self.profile_directory:
+			options += ["--args", f"--profile-directory={self.profile_directory}"]
 		if headed:
 			options.append("--headed")
 		self.headed = headed

@@ -74,6 +74,14 @@ class EngineSwitchTests(unittest.TestCase):
 		with open(self.path) as f:
 			self.assertEqual(json.load(f)["num_searches"], 5)
 
+	def test_search_count_is_clamped_to_the_daily_maximum(self):
+		app = self.app({"num_searches": 99})
+		self.assertEqual(app.vars["num_searches"].get(), main.MAX_SEARCHES)
+
+	def test_spinbox_stops_at_the_daily_maximum(self):
+		app = self.app({})
+		self.assertEqual(int(float(app.search_count_spinbox.cget("to"))), main.MAX_SEARCHES)
+
 	def test_install_button_and_red_switch_only_when_missing_and_toggled(self):
 		app = self.app({})
 		self.assertEqual(app.install_button.winfo_manager(), "")  # selenium side: hidden

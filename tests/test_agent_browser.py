@@ -1,11 +1,14 @@
 """agent-browser engine with the CLI mocked. Run: .venv/Scripts/python -m unittest tests.test_agent_browser"""
+import os
 import subprocess
+import tempfile
 import threading
 import unittest
 from unittest import mock
 
 import agent_browser_backend as engine
-from agent_browser_backend import cli, leetcode
+from agent_browser_backend import bing, cli, leetcode
+from common import MAX_SEARCHES, edge_profile
 
 CONFIG = {"binary_path": "", "profile_path": ".", "do_searches": True, "do_offers": False, "do_leetcode": False,
 	"headless": True, "timeout": 1, "num_searches": 1}
@@ -78,6 +81,33 @@ class CliTests(unittest.TestCase):
 		b.close.assert_called_once()
 		log.assert_called_with("Run cancelled.")
 
+	def test_failure_message_keeps_cli_stderr(self):
+		def fake(command, stdout, stderr, **kwargs):
+			stderr.write(b"profile is locked")
+		with mock.patch.object(cli.subprocess, "run", side_effect=fake):
+			with self.assertRaisesRegex(cli.BrowserError, "profile is locked"):
+				browser().run("open", "https://example.com")
+
+
+class EdgeProfileTests(unittest.TestCase):
+	def test_profile_folder_uses_its_parent_and_profile_directory(self):
+		with tempfile.TemporaryDirectory() as root:
+			profile = os.path.join(root, "Profile 2")
+			os.makedirs(profile)
+			open(os.path.join(profile, "Preferences"), "w").close()
+			open(os.path.join(root, "Local State"), "w").close()
+			self.assertEqual(edge_profile.resolve(profile), (os.path.normpath(root), "Profile 2"))
+
+	def test_user_data_folder_is_used_as_is(self):
+		with tempfile.TemporaryDirectory() as root:
+			open(os.path.join(root, "Local State"), "w").close()
+			self.assertEqual(edge_profile.resolve(root), (os.path.normpath(root), None))
+
+	def test_custom_profile_folder_is_used_as_is(self):
+		with tempfile.TemporaryDirectory() as root:
+			open(os.path.join(root, "Preferences"), "w").close()
+			self.assertEqual(edge_profile.resolve(root), (os.path.normpath(root), None))
+
 
 class ProfileTests(unittest.TestCase):
 	def test_missing_profile_never_starts_browser(self):
@@ -89,6 +119,28 @@ class ProfileTests(unittest.TestCase):
 		launched.assert_not_called()
 		ui.show_error.assert_called_once()
 
+	def test_profile_folder_is_launched_through_its_user_data_dir(self):
+		ui = mock.MagicMock()
+		with tempfile.TemporaryDirectory() as root:
+			profile = os.path.join(root, "Profile 2")
+			os.makedirs(profile)
+			open(os.path.join(profile, "Preferences"), "w").close()
+			open(os.path.join(root, "Local State"), "w").close()
+			config = dict(CONFIG, profile_path=profile, do_searches=False, do_offers=False, do_leetcode=False)
+			with mock.patch.object(engine, "ensure_cli", return_value="ab"), \
+					mock.patch.object(engine, "find_edge", return_value="edge"), \
+					mock.patch.object(engine, "AgentBrowser") as launched:
+				engine.run(config, mock.Mock(), threading.Event(), ui)
+			launched.assert_called_once_with("ab", "edge", os.path.normpath(root), mock.ANY, "Profile 2")
+
+	def test_profile_directory_reaches_the_launch_options(self):
+		b = cli.AgentBrowser("ab.exe", "edge.exe", "user-data", threading.Event(), "Profile 2")
+		with mock.patch.object(b, "run") as run:
+			b.start("https://www.bing.com", headed=False)
+		options = run.call_args_list[0].kwargs["options"]
+		self.assertIn("--args", options)
+		self.assertIn("--profile-directory=Profile 2", options)
+
 	def test_locked_profile_stops_the_run(self):
 		b = browser()
 		def fake(*args, **kwargs):
@@ -98,6 +150,42 @@ class ProfileTests(unittest.TestCase):
 		with mock.patch.object(b, "run", side_effect=fake):
 			with self.assertRaisesRegex(cli.BrowserError, "Close every Edge window"):
 				b.start("https://example.com", headed=True)
+
+
+class SearchCapTests(unittest.TestCase):
+	"""Searches stop when the flyout says today's 60 search points are earned."""
+
+	def run_searches(self, progress, count=3):
+		browser = mock.MagicMock()
+		log = mock.Mock()
+		with mock.patch.object(bing, "get_trends", return_value=["a", "b", "c"]), \
+				mock.patch.object(bing, "get_search_progress", side_effect=progress):
+			bing.perform_searches(browser, count, 1, log)
+		presses = [c for c in browser.run.call_args_list if c.args[:1] == ("press",)]
+		return presses, log
+
+	def test_complete_daily_points_skip_searches(self):
+		presses, log = self.run_searches([{"earned": 60, "cap": 60}])
+		self.assertEqual(presses, [])
+		log.assert_any_call("Daily search points already earned (60/60); skipping searches.", "warn")
+
+	def test_stops_as_soon_as_the_cap_is_reached(self):
+		presses, log = self.run_searches([
+			{"earned": 54, "cap": 60}, {"earned": 57, "cap": 60}, {"earned": 60, "cap": 60},
+		])
+		self.assertEqual(len(presses), 2)
+		log.assert_any_call("Daily search cap reached (60/60); skipping the remaining searches.")
+
+	def test_unknown_progress_still_searches(self):
+		presses, _ = self.run_searches([None, None, None, None])
+		self.assertEqual(len(presses), 3)
+
+	def test_search_count_is_limited_to_the_daily_maximum(self):
+		browser = mock.MagicMock()
+		with mock.patch.object(bing, "get_trends", return_value=["t"] * 30) as trends, \
+				mock.patch.object(bing, "get_search_progress", return_value={"earned": 0, "cap": 60}):
+			bing.perform_searches(browser, 99, 1, mock.Mock())
+		trends.assert_called_once_with(browser, MAX_SEARCHES, 1, mock.ANY)
 
 
 class FakeLeetcode:

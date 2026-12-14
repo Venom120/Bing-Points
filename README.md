@@ -99,17 +99,17 @@ No `msedgedriver` and no extra browser download are needed. See the [agent-brows
 ### GUI Settings
 
 1. **Edge Path Settings:**
-   * **Profile Path:** Your Edge user data directory.
-     * Windows: `%LOCALAPPDATA%\Microsoft\Edge\User Data`
-     * Linux: `~/.config/microsoft-edge/`
-     * Must be logged into your Microsoft account (and Leetcode, for the Leetcode Bot) in this profile. Both engines use it.
+   * **Profile Path:** Your Edge profile, either the user data folder or a profile folder.
+     * Windows: `%LOCALAPPDATA%\Microsoft\Edge\User Data` or `%LOCALAPPDATA%\Microsoft\Edge\User Data\Profile 2`
+     * Linux: `~/.config/microsoft-edge/` or `~/.config/microsoft-edge/Default`
+     * Must be logged into your Microsoft account (and Leetcode, for the Leetcode Bot) in this profile. Both engines use it. A profile folder is launched as `--user-data-dir=<parent> --profile-directory=<name>`, so the bot uses that exact profile instead of creating a nested one. Close every Edge window using it first.
    * **Driver Path:** Selenium only. Path to `msedgedriver`. Auto-downloaded if not set or version mismatches.
    * **Binary Path:** Path to `msedge.exe` if not in a standard location.
 
 2. **Bot Settings:**
    * **Browser Engine:** a switch in the Browser box, Selenium on the left, agent-browser on the right. Stored as `engine` in `config.json` when you save. The switch turns red and an **Install** button appears if agent-browser is not installed. The app checks at startup and saves the result as `agent_browser_installed`; once it is `true` the check is skipped.
    * **Run Headless:** Run browser in background (Selenium's Leetcode Bot always uses a visible window; agent-browser follows this setting and only opens a window when you must sign in or pass a check).
-   * **Perform Searches:** Earn points via trending searches.
+   * **Perform Searches:** Earn points via trending searches. Capped at 20 searches (Bing gives 3 points per search and 60 per day in India). The bot reads today's search points first and stops when the daily cap is reached, so it never wastes searches.
    * **Collect Offers:** Click through special rewards offers.
    * **Leetcode Bot:** Solve the daily Leetcode question automatically.
 

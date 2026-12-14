@@ -2,6 +2,8 @@
 import json
 import random
 
+from common import MAX_SEARCHES
+
 from .cli import BrowserError
 
 FLYOUT = "https://www.bing.com/rewards/panelflyout"
@@ -17,6 +19,17 @@ POINTS_JS = """(() => {
 		|| document.querySelector('#id_rc');
 	const text = el ? el.textContent.replace(/[,\\s]/g, '') : '';
 	return /^\\d+$/.test(text) ? text : null;
+})()"""
+
+# Reads today's search points from the flyout, e.g. "You earned 9 points already!
+# Keep searching and earn up to 60 Rewards points daily".
+SEARCH_PROGRESS_JS = """(() => {
+	const text = (document.querySelector('#bingRewards') || document.body).innerText.replace(/\\s+/g, ' ');
+	const section = text.match(/SEARCH ON MICROSOFT BING(.{0,300})/i);
+	if (!section) return null;
+	const earned = section[1].match(/You earned (\\d+) points/i);
+	const cap = section[1].match(/up to (\\d+) Rewards points daily/i);
+	return cap ? { earned: earned ? +earned[1] : 0, cap: +cap[1] } : null;
 })()"""
 
 TRENDS_JS = """(() => [...document.querySelectorAll('#trend-table > div:nth-of-type(1) > table > tbody:nth-of-type(2) > tr')]
@@ -54,6 +67,12 @@ def get_points(browser, timeout):
 	return int(text) if text else None
 
 
+def get_search_progress(browser, timeout):
+	"""Today's search points as {"earned": n, "cap": n}, or None."""
+	browser.open(FLYOUT)
+	return browser.wait_for(SEARCH_PROGRESS_JS, timeout)
+
+
 def get_trends(browser, count, timeout, log):
 	browser.open("https://trends.google.com/trending")
 	trends = browser.wait_for(TRENDS_JS, timeout)
@@ -64,7 +83,18 @@ def get_trends(browser, count, timeout, log):
 
 
 def perform_searches(browser, count, timeout, log):
+	count = min(count, MAX_SEARCHES)
+	progress = get_search_progress(browser, timeout)
+	if not progress:
+		log("Could not read today's search points; searching anyway.", "warn")
+	elif progress["earned"] >= progress["cap"]:
+		# Bing silently drops searches past the daily cap, so there is nothing to gain.
+		log(f"Daily search points already earned ({progress['earned']}/{progress['cap']}); skipping searches.", "warn")
+		return
+	else:
+		log(f"Search points before: {progress['earned']}/{progress['cap']}")
 	trends = get_trends(browser, count, timeout, log)
+	performed = 0
 	for i, term in enumerate(trends):
 		log(f"Performing search {i+1}/{len(trends)}: {term}")
 		try:
@@ -76,6 +106,13 @@ def perform_searches(browser, count, timeout, log):
 			browser.sleep(random.uniform(3, 5))
 		except BrowserError as e:
 			log(f"Error during search for '{term}': {e}", "warn")
+		performed += 1
+		progress = get_search_progress(browser, timeout)
+		if progress and progress["earned"] >= progress["cap"]:
+			log(f"Daily search cap reached ({progress['earned']}/{progress['cap']}); skipping the remaining searches.")
+			break
+	if progress:
+		log(f"Search points after: {progress['earned']}/{progress['cap']} ({performed} searches)")
 
 
 def collect_offers(browser, timeout, log):

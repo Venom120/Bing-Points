@@ -3,10 +3,11 @@
     "driver_path": "D:/PATH/msedgedriver.exe",
     "binary_path": "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
     "headless": true,
-    "num_searches": 23,
+    "num_searches": 20,
     "timeout": 10,
     "do_searches": true,
     "do_offers": true,
     "do_leetcode": true,
+    "engine": "agent_browser",
     "agent_browser_installed": true
 }

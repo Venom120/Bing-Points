@@ -8,6 +8,8 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from typing import Literal
 
+from common import MAX_SEARCHES
+
 # --- Constants ---
 APP_DIR = os.path.dirname(os.path.abspath(__file__))  # config and log live next to main.py, wherever it is started from
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
@@ -162,6 +164,11 @@ class BingPointsApp(tk.Tk):
 			config.update(saved_config)
 			if config["engine"] not in ENGINES:
 				config["engine"] = "selenium"
+			# Older configs may have more searches than can earn points in a day
+			try:
+				config["num_searches"] = max(1, min(int(config["num_searches"]), MAX_SEARCHES))
+			except (TypeError, ValueError):
+				config["num_searches"] = DEFAULT_CONFIG["num_searches"]
 			return config
 		except json.JSONDecodeError:
 			logging.error("Failed to decode config.json. Using defaults.")
@@ -252,7 +259,7 @@ class BingPointsApp(tk.Tk):
 
 		self.search_count_label = ttk.Label(numeric_frame, text="Number of Searches:")
 		self.search_count_label.pack(side="left", padx=5)
-		self.search_count_spinbox = ttk.Spinbox(numeric_frame, from_=1, to=25, width=5, textvariable=self.vars["num_searches"])
+		self.search_count_spinbox = ttk.Spinbox(numeric_frame, from_=1, to=MAX_SEARCHES, width=5, textvariable=self.vars["num_searches"])
 		self.search_count_spinbox.pack(side="left", padx=5)
 
 		ttk.Label(numeric_frame, text="Page Timeout (sec):").pack(side="left", padx=5)
