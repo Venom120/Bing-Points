@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from typing import Literal
 
-from common import MAX_SEARCHES
+from common import MAX_SEARCHES, edge_process, edge_settings
 
 # --- Constants ---
 APP_DIR = os.path.dirname(os.path.abspath(__file__))  # config and log live next to main.py, wherever it is started from
@@ -28,7 +28,8 @@ DEFAULT_CONFIG = {
 	"do_offers": False,
 	"do_leetcode": False,
 	"engine": "selenium",
-	"agent_browser_installed": False
+	"agent_browser_installed": False,
+	"force_close_edge": False
 }
 
 # --- Logging Setup ---
@@ -119,8 +120,8 @@ class BingPointsApp(tk.Tk):
 	def __init__(self):
 		super().__init__()
 		self.title("Bing Points Bot")
-		self.geometry("700x520")
-		self.minsize(700, 520)
+		self.geometry("700x560")
+		self.minsize(700, 560)
 		
 		# Prevent resizing
 		self.resizable(True, True)
@@ -138,12 +139,15 @@ class BingPointsApp(tk.Tk):
 			"do_leetcode": tk.BooleanVar(value=self.config.get("do_leetcode")),
 			"engine": tk.StringVar(value=self.config.get("engine")),
 			"agent_browser_installed": tk.BooleanVar(value=self.config.get("agent_browser_installed")),
+			"force_close_edge": tk.BooleanVar(value=self.config.get("force_close_edge")),
 			"status": tk.StringVar(value="Ready. Fill settings and click Run.")
 		}
 		
 		self.closer = None  # set by the running engine
 		self.summary = ""
 		self.cancel_event = threading.Event()  # Event to signal cancellation from UI
+		self.run_active = False
+		self._edge_check_job = None
 		self._detect_agent_browser()
 		self.create_widgets()
 
@@ -235,12 +239,33 @@ class BingPointsApp(tk.Tk):
 		browser_frame = ttk.LabelFrame(main_frame, text="Browser", padding="10")
 		browser_frame.grid(row=1, column=0, sticky="ew", pady=5)
 
-		self.headless_checkbutton = ttk.Checkbutton(browser_frame, text="Run Headless (in background)", variable=self.vars["headless"])
+		ttk.Style(self).configure("Danger.TCheckbutton", foreground="#d93025")
+
+		browser_row = ttk.Frame(browser_frame)
+		browser_row.pack(fill="x")
+
+		self.headless_checkbutton = ttk.Checkbutton(browser_row, text="Run Headless (in background)", variable=self.vars["headless"])
 		self.headless_checkbutton.pack(side="left", padx=5)
-		ttk.Label(browser_frame, text="Browser Engine:").pack(side="left", padx=(20, 5))
-		self.engine_switch = ToggleSwitch(browser_frame, self.vars["engine"], ("selenium", "Selenium"), ("agent_browser", "agent-browser"), self.update_widget_states)
+		ttk.Label(browser_row, text="Browser Engine:").pack(side="left", padx=(20, 5))
+		self.engine_switch = ToggleSwitch(browser_row, self.vars["engine"], ("selenium", "Selenium"), ("agent_browser", "agent-browser"), self.update_widget_states)
 		self.engine_switch.pack(side="left", padx=5)
-		self.install_button = ttk.Button(browser_frame, text="Install", command=self.install_agent_browser)
+		self.install_button = ttk.Button(browser_row, text="Install", command=self.install_agent_browser)
+
+		# Force-closing kills the user's Edge windows too, so keep it red and opt-in.
+		self.force_close_checkbutton = ttk.Checkbutton(
+			browser_frame,
+			text="Force-close Edge sessions for the selected profile",
+			variable=self.vars["force_close_edge"],
+			style="Danger.TCheckbutton",
+			command=self.update_widget_states,
+		)
+		self.force_close_checkbutton.pack(anchor="w", padx=5, pady=(6, 0))
+
+		self.edge_warning_label = ttk.Label(
+			browser_frame, text="", foreground="#d93025",
+			font=("TkDefaultFont", 9, "italic"), wraplength=620, justify="left",
+		)
+		self.vars["profile_path"].trace_add("write", lambda *args: self._schedule_edge_check())
 
 		# --- Bot Settings ---
 		settings_frame = ttk.LabelFrame(main_frame, text="Bot Settings", padding="10")
@@ -387,6 +412,31 @@ class BingPointsApp(tk.Tk):
 			)
 		else:
 			self.update_mixed_text(self.leetcode_info_line, self.leetcode_info_labels, [])
+
+		self.refresh_edge_warning()
+
+	def _schedule_edge_check(self):
+		"""Re-checks Edge settings shortly after the profile path stops changing."""
+		if self._edge_check_job:
+			self.after_cancel(self._edge_check_job)
+		self._edge_check_job = self.after(400, self.refresh_edge_warning)
+
+	def refresh_edge_warning(self):
+		"""Shows the red data-loss hint and any Edge setting that keeps it running."""
+		self._edge_check_job = None
+		messages = []
+		if self.vars["force_close_edge"].get():
+			messages.append("Force-close closes every Edge window using this profile's user data folder, including unsaved tabs.")
+		warning = edge_settings.summary(self.vars["profile_path"].get())
+		if warning:
+			messages.append(warning)
+
+		text = " ".join(messages)
+		self.edge_warning_label.config(text=text)
+		if text and not self.edge_warning_label.winfo_manager():
+			self.edge_warning_label.pack(anchor="w", padx=5, pady=(2, 0))
+		elif not text:
+			self.edge_warning_label.pack_forget()
 
 	def create_path_entry(self, parent, label_text, var_key, browse_command, row):
 		"""Helper to create a label, entry, and browse button row."""
@@ -627,6 +677,7 @@ class BingPointsApp(tk.Tk):
 		self.run_button.config(state="normal")
 		self.save_button.config(state="normal")
 		self.closer = None
+		self.run_active = False
 		self.log_status(f"Bot run finished. {self.summary or 'Ready for next run.'}")
 
 	# --- Bot Logic Threading ---
@@ -650,6 +701,7 @@ class BingPointsApp(tk.Tk):
 		self.summary = ""
 		self.cancel_event.clear()
 		self.thread_config = {key: var.get() for key, var in self.vars.items() if key != "status"}
+		self.run_active = True
 		
 		bot_thread = threading.Thread(target=self.run_bot_logic, daemon=True)
 		bot_thread.start()
@@ -660,16 +712,30 @@ class BingPointsApp(tk.Tk):
 		self.log_status("Cancellation requested. Attempting to stop...")
 		# Close the browser immediately to accelerate shutdown
 		self._close_browser()
+		# The worker may be stuck in a command; free the profile without waiting for it.
+		if getattr(self, "thread_config", {}).get("force_close_edge"):
+			path = self.thread_config.get("profile_path")
+			threading.Thread(
+				target=edge_process.close_profile, args=(path, self.log_status), daemon=True
+			).start()
 
 	def run_bot_logic(self):
 		"""Runs the selected engine. Runs in a thread."""
 		try:
+			for warning in edge_settings.warnings(self.thread_config.get("profile_path")):
+				self.log_status(warning, "warn")
+			if self.thread_config.get("force_close_edge"):
+				edge_process.close_profile(self.thread_config.get("profile_path"), self.log_status)
+
 			engine = ENGINES.get(self.thread_config["engine"], ENGINES["selenium"])
 			# imported here so only the selected engine's dependencies are loaded
 			importlib.import_module(engine).run(self.thread_config, self.log_status, self.cancel_event, self)
 		except Exception as e:
 			self.show_error("Bing Bot Error", f"An error occurred during bot operation:\n{e}")
 		finally:
+			# Force-close leaves no Edge process holding the profile for the next run.
+			if self.thread_config.get("force_close_edge"):
+				edge_process.close_profile(self.thread_config.get("profile_path"), self.log_status)
 			# Schedule the UI update on the main thread to avoid race conditions.
 			self.after(0, self._finalize_run)
 
@@ -753,6 +819,9 @@ class BingPointsApp(tk.Tk):
 		"""Handle window close event."""
 		self.cancel_event.set()
 		self._close_browser()
+		# The daemon worker may be killed by destroy() before its cleanup runs.
+		if self.run_active and getattr(self, "thread_config", {}).get("force_close_edge"):
+			edge_process.close_profile(self.thread_config.get("profile_path"), self.log_status)
 		self.destroy()
 
 # --- Main Execution ---

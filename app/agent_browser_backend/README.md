@@ -11,7 +11,8 @@ An alternative engine built on the [agent-browser](https://github.com/vercel-lab
 
 ## Before you run
 
-* **Close Edge first:** every Edge window using the selected profile must be closed, or the run stops with a profile error. The selected folder may be the user data root or a profile folder; a profile folder is passed on as `--user-data-dir=<parent> --profile-directory=<name>`, so the bot uses your real profile instead of creating a nested one.
+* **Close Edge first:** every Edge window using the selected profile must be closed, or the run stops with a profile error. Tick **Force-close Edge** in the Browser box to close those processes automatically (it also closes unsaved tabs). The selected folder may be the user data root or a profile folder; a profile folder is passed on as `--user-data-dir=<parent> --profile-directory=<name>`, so the bot uses your real profile instead of creating a nested one.
+* **Background Edge:** if Startup boost or background apps are on, Edge can keep holding the profile after its window closes. The app shows a red warning; turn both off in `edge://settings/system`.
 * **Sign in beforehand** with your normal Edge. Google refuses sign-in inside an automated browser. If a sign-in or human check appears, solve it yourself in the bot's window and press **Yes**; the bot never solves it.
 * **Search points are capped.** Bing gives 3 points per search up to 60 per day in India. The bot reads today's counter from the flyout, logs it, and stops searching once the cap is reached.
 

@@ -9,6 +9,7 @@ A Tkinter-based GUI application that automates Microsoft Rewards point collectio
 * **Leetcode Daily Solver:** Fetches user-submitted Python3 solutions from Leetcode's public API and submits one to solve the daily question.
 * **Two Engines:** Switch between Selenium (default) and agent-browser in the GUI.
 * **Profile Management:** Uses your existing Microsoft Edge user profile to stay logged in.
+* **Edge Cleanup:** An opt-in red **Force-close Edge** checkbox closes every process using the selected profile, and a red warning is shown when Edge's own Startup boost or background apps can keep it running.
 * **Headless Mode:** Run browser searches in the background without a visible window.
 * **Smart Driver Management (Selenium):** Tries webdriver-manager first, then auto-downloads the matching Edge driver from Microsoft if versions mismatch.
 * **Cross-Platform:** Works on both Linux and Windows.
@@ -102,12 +103,14 @@ No `msedgedriver` and no extra browser download are needed. See the [agent-brows
    * **Profile Path:** Your Edge profile, either the user data folder or a profile folder.
      * Windows: `%LOCALAPPDATA%\Microsoft\Edge\User Data` or `%LOCALAPPDATA%\Microsoft\Edge\User Data\Profile 2`
      * Linux: `~/.config/microsoft-edge/` or `~/.config/microsoft-edge/Default`
-     * Must be logged into your Microsoft account (and Leetcode, for the Leetcode Bot) in this profile. Both engines use it. A profile folder is launched as `--user-data-dir=<parent> --profile-directory=<name>`, so the bot uses that exact profile instead of creating a nested one. Close every Edge window using it first.
+     * Must be logged into your Microsoft account (and Leetcode, for the Leetcode Bot) in this profile. Both engines use it. A profile folder is launched as `--user-data-dir=<parent> --profile-directory=<name>`, so the bot uses that exact profile instead of creating a nested one. Close every Edge window using it first, or tick **Force-close Edge** in the Browser box.
    * **Driver Path:** Selenium only. Path to `msedgedriver`. Auto-downloaded if not set or version mismatches.
    * **Binary Path:** Path to `msedge.exe` if not in a standard location.
 
 2. **Bot Settings:**
    * **Browser Engine:** a switch in the Browser box, Selenium on the left, agent-browser on the right. Stored as `engine` in `config.json` when you save. The switch turns red and an **Install** button appears if agent-browser is not installed. The app checks at startup and saves the result as `agent_browser_installed`; once it is `true` the check is skipped.
+   * **Force-close Edge:** a red checkbox in the Browser box. Before and after a run it force-closes every Edge process using the selected profile's user data folder. Use it when no Edge window is visible but a run still fails with a profile lock error. It closes every Edge window on that folder, including unsaved tabs, so it is opt-in.
+   * **Edge background settings:** the app reads Edge's `Local State` and shows a red warning when **Startup boost** or **Continue running background extensions and apps** (background apps) can keep Edge alive after its window closes. Turn them off in `edge://settings/system`. Windows Fast Startup is checked too (Control Panel > Power Options).
    * **Run Headless:** Run browser in background (Selenium's Leetcode Bot always uses a visible window; agent-browser follows this setting and only opens a window when you must sign in or pass a check).
    * **Perform Searches:** Earn points via trending searches. Capped at 20 searches (Bing gives 3 points per search and 60 per day in India). The bot reads today's search points first and stops when the daily cap is reached, so it never wastes searches.
    * **Collect Offers:** Click through special rewards offers.
@@ -137,7 +140,7 @@ Each engine README has its own logic diagrams, requirements and known limits.
 | Path | Contents |
 |------|----------|
 | `app/main.py` | Single entry point and GUI |
-| `app/common/` | Leetcode public API, shared by both engines |
+| `app/common/` | Leetcode public API and Edge helpers (profile mapping, background settings, process closing), shared by both engines |
 | `app/selenium_backend/` | Selenium engine and driver management |
 | `app/agent_browser_backend/` | agent-browser engine |
 | `app/` (other files) | `req.txt`, `config.json` and the launch scripts (`bing_points.bat`, `.sh`, `.desktop`) |
@@ -148,7 +151,7 @@ To add an engine, create a folder with such a `run` and register it in `ENGINES`
 Tests:
 
 ```bash
-python -m unittest tests.test_leetcode tests.test_engine tests.test_agent_browser tests.test_driver_update
+python -m unittest tests.test_leetcode tests.test_engine tests.test_agent_browser tests.test_driver_update tests.test_edge_close
 ```
 
 ---

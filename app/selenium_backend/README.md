@@ -4,7 +4,7 @@ The default engine. It drives Microsoft Edge with Selenium and `msedgedriver`. B
 
 ## Requirements
 
-* Microsoft Edge, signed in to Microsoft (and LeetCode, for the LeetCode bot) in the profile set as **Profile Path**. The path may be the user data folder or a profile folder; a profile folder is launched as `--user-data-dir=<parent> --profile-directory=<name>`. Close every Edge window using it before running.
+* Microsoft Edge, signed in to Microsoft (and LeetCode, for the LeetCode bot) in the profile set as **Profile Path**. The path may be the user data folder or a profile folder; a profile folder is launched as `--user-data-dir=<parent> --profile-directory=<name>`. Close every Edge window using it before running, or tick **Force-close Edge** in the Browser box. If Edge's Startup boost or background apps are on, the app shows a red warning; turn them off in `edge://settings/system`.
 * `msedgedriver`, matching your Edge version. It is downloaded automatically when missing or mismatched (see below).
 * Python packages from `req.txt` (`selenium`, `webdriver-manager`, `pyperclip`, ...).
 

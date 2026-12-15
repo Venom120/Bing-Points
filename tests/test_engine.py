@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import unittest
+from tkinter import ttk
 from unittest import mock
 
 import main
@@ -25,6 +26,7 @@ class EngineSwitchTests(unittest.TestCase):
 			app = main.BingPointsApp()
 		self.find = find
 		app.withdraw()
+		app.update()  # process the ttk theme event before the app is torn down
 		self.addCleanup(app.destroy)
 		return app
 
@@ -134,6 +136,87 @@ class EngineSwitchTests(unittest.TestCase):
 		with mock.patch.object(main.importlib, "import_module") as load, mock.patch.object(app, "after"):
 			app.run_bot_logic()
 		load.assert_called_once_with("agent_browser_backend")
+
+	def test_force_close_is_saved_and_reloaded(self):
+		app = self.app({})
+		self.assertFalse(app.vars["force_close_edge"].get())
+		app.vars["force_close_edge"].set(True)
+		app.save_config()
+		self.assertTrue(app.load_config()["force_close_edge"])
+
+	def test_force_close_checkbox_is_red(self):
+		app = self.app({})
+		self.assertEqual(str(app.force_close_checkbutton.cget("style")), "Danger.TCheckbutton")
+		self.assertEqual(ttk.Style(app).lookup("Danger.TCheckbutton", "foreground"), "#d93025")
+
+	def test_force_close_hint_appears_when_ticked(self):
+		with mock.patch("main.edge_settings.summary", return_value=""):
+			app = self.app({})
+			self.assertEqual(app.edge_warning_label.winfo_manager(), "")
+			app.vars["force_close_edge"].set(True)
+			app.update_widget_states()
+		self.assertEqual(app.edge_warning_label.winfo_manager(), "pack")
+		self.assertIn("unsaved tabs", app.edge_warning_label.cget("text"))
+
+	def test_edge_setting_warning_is_shown_in_red(self):
+		with mock.patch("main.edge_settings.summary", return_value="Edge may keep running."):
+			app = self.app({})
+		self.assertEqual(app.edge_warning_label.winfo_manager(), "pack")
+		self.assertEqual(str(app.edge_warning_label.cget("foreground")), "#d93025")
+		self.assertEqual(app.edge_warning_label.cget("text"), "Edge may keep running.")
+
+	def test_force_close_runs_before_and_after_the_engine(self):
+		app = self.app({})
+		app.thread_config = {"engine": "agent_browser", "force_close_edge": True, "profile_path": "profile"}
+		with mock.patch.object(main.edge_process, "close_profile") as close, \
+				mock.patch.object(main.edge_settings, "warnings", return_value=[]), \
+				mock.patch.object(main.importlib, "import_module"), \
+				mock.patch.object(app, "after"):
+			app.run_bot_logic()
+		self.assertEqual(close.call_count, 2)
+		self.assertEqual(close.call_args[0][0], "profile")
+		self.assertTrue(callable(close.call_args[0][1]))
+
+	def test_without_force_close_edge_is_left_alone(self):
+		app = self.app({})
+		app.thread_config = {"engine": "agent_browser", "profile_path": "profile"}
+		with mock.patch.object(main.edge_process, "close_profile") as close, \
+				mock.patch.object(main.edge_settings, "warnings", return_value=[]), \
+				mock.patch.object(main.importlib, "import_module"), \
+				mock.patch.object(app, "after"):
+			app.run_bot_logic()
+		close.assert_not_called()
+
+	def test_edge_setting_warnings_are_logged(self):
+		app = self.app({})
+		app.thread_config = {"engine": "agent_browser", "profile_path": "profile"}
+		with mock.patch.object(main.edge_settings, "warnings", return_value=["Startup boost is ON."]), \
+				mock.patch.object(main.edge_process, "close_profile"), \
+				mock.patch.object(main.importlib, "import_module"), \
+				mock.patch.object(app, "log_status") as log, \
+				mock.patch.object(app, "after"):
+			app.run_bot_logic()
+		log.assert_any_call("Startup boost is ON.", "warn")
+
+	def test_closing_the_app_during_a_run_force_closes_edge(self):
+		app = self.app({"force_close_edge": True})
+		app.thread_config = {"force_close_edge": True, "profile_path": "profile"}
+		app.run_active = True
+		with mock.patch.object(app, "_close_browser"), \
+				mock.patch.object(main.edge_process, "close_profile") as close, \
+				mock.patch.object(app, "destroy"):
+			app.on_closing()
+		close.assert_called_once()
+		self.assertEqual(close.call_args[0][0], "profile")
+
+	def test_cancel_with_force_close_frees_the_profile(self):
+		app = self.app({"force_close_edge": True})
+		app.thread_config = {"force_close_edge": True, "profile_path": "profile"}
+		with mock.patch.object(app, "_close_browser"), \
+				mock.patch.object(main.threading, "Thread") as thread:
+			app.cancel_bot()
+		thread.assert_called_once()
+		self.assertEqual(thread.call_args.kwargs["args"], ("profile", app.log_status))
 
 
 if __name__ == "__main__":
