@@ -84,6 +84,19 @@ class EngineSwitchTests(unittest.TestCase):
 		app = self.app({})
 		self.assertEqual(int(float(app.search_count_spinbox.cget("to"))), main.MAX_SEARCHES)
 
+	def test_page_wait_is_saved_and_reloaded(self):
+		app = self.app({})
+		self.assertEqual(app.vars["page_wait"].get(), main.DEFAULT_PAGE_WAIT)
+		app.vars["page_wait"].set(7)
+		app.save_config()
+		self.assertEqual(app.load_config()["page_wait"], 7)
+
+	def test_page_wait_is_clamped(self):
+		app = self.app({"page_wait": 999})
+		self.assertEqual(app.vars["page_wait"].get(), 60)
+		app = self.app({"page_wait": "bad"})
+		self.assertEqual(app.vars["page_wait"].get(), main.DEFAULT_PAGE_WAIT)
+
 	def test_install_button_and_red_switch_only_when_missing_and_toggled(self):
 		app = self.app({})
 		self.assertEqual(app.install_button.winfo_manager(), "")  # selenium side: hidden
@@ -197,6 +210,32 @@ class EngineSwitchTests(unittest.TestCase):
 				mock.patch.object(app, "after"):
 			app.run_bot_logic()
 		log.assert_any_call("Startup boost is ON.", "warn")
+
+	def test_config_paths_expand_environment_variables(self):
+		variable = "USERPROFILE" if os.name == "nt" else "HOME"
+		syntax = f"%{variable}%/AppData" if os.name == "nt" else f"${variable}/AppData"
+		app = self.app({"profile_path": syntax})
+		expected = os.path.join(os.path.expanduser("~"), "AppData")
+		self.assertEqual(os.path.normpath(app.vars["profile_path"].get()), os.path.normpath(expected))
+
+	def test_saving_a_home_path_keeps_it_shareable(self):
+		app = self.app({})
+		app.vars["profile_path"].set(os.path.join(os.path.expanduser("~"), "AppData", "Edge"))
+		app.save_config()
+		with open(self.path) as f:
+			saved = json.load(f)["profile_path"]
+		variable = "%USERPROFILE%" if os.name == "nt" else "$HOME"
+		self.assertEqual(saved, variable + os.sep + "AppData" + os.sep + "Edge")
+
+	def test_unsaved_variable_path_is_expanded_for_the_run(self):
+		variable = "USERPROFILE" if os.name == "nt" else "HOME"
+		syntax = f"%{variable}%/AppData" if os.name == "nt" else f"${variable}/AppData"
+		app = self.app({})
+		app.vars["profile_path"].set(syntax)
+		with mock.patch.object(main.threading, "Thread"):
+			app.start_bot_thread()
+		expected = os.path.normpath(os.path.join(os.path.expanduser("~"), "AppData"))
+		self.assertEqual(os.path.normpath(app.thread_config["profile_path"]), expected)
 
 	def test_closing_the_app_during_a_run_force_closes_edge(self):
 		app = self.app({"force_close_edge": True})

@@ -2,7 +2,7 @@
 import json
 import random
 
-from common import MAX_SEARCHES
+from common import DEFAULT_PAGE_WAIT, MAX_SEARCHES, SCROLL_PAGES, SCROLL_PIXELS
 
 from .cli import BrowserError
 
@@ -82,7 +82,22 @@ def get_trends(browser, count, timeout, log):
 	return trends[:count]
 
 
-def perform_searches(browser, count, timeout, log):
+def wait_on_results(browser, page_wait, scroll, log):
+	"""Waits on a results page; the first few pages scroll down a little like a reader."""
+	wait = max(0, page_wait)
+	if not scroll:
+		browser.sleep(wait)
+		return
+	scroll_at = min(1.5, wait / 2)
+	browser.sleep(scroll_at)
+	try:
+		browser.run("scroll", "down", str(random.randint(*SCROLL_PIXELS)))
+	except BrowserError as e:
+		log(f"Could not scroll the search page: {e}", "warn")
+	browser.sleep(max(0, wait - scroll_at))
+
+
+def perform_searches(browser, count, timeout, log, page_wait=DEFAULT_PAGE_WAIT):
 	count = min(count, MAX_SEARCHES)
 	progress = get_search_progress(browser, timeout)
 	if not progress:
@@ -103,7 +118,7 @@ def perform_searches(browser, count, timeout, log):
 			browser.run("fill", "#sb_form_q", "--", term)
 			browser.sleep(random.uniform(0.0, 1.0))
 			browser.run("press", "Enter")
-			browser.sleep(random.uniform(3, 5))
+			wait_on_results(browser, page_wait, i < SCROLL_PAGES, log)
 		except BrowserError as e:
 			log(f"Error during search for '{term}': {e}", "warn")
 		performed += 1

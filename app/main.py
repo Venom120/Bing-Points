@@ -8,13 +8,14 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 from typing import Literal
 
-from common import MAX_SEARCHES, edge_process, edge_settings
+from common import DEFAULT_PAGE_WAIT, MAX_SEARCHES, edge_process, edge_settings, paths
 
 # --- Constants ---
 APP_DIR = os.path.dirname(os.path.abspath(__file__))  # config and log live next to main.py, wherever it is started from
 CONFIG_FILE = os.path.join(APP_DIR, "config.json")
 LOG_FILE = os.path.join(APP_DIR, "bing_points.log")
 ENGINES = {"selenium": "selenium_backend", "agent_browser": "agent_browser_backend"}
+PATH_KEYS = ("profile_path", "driver_path", "binary_path")
 
 # --- Default Configuration ---
 DEFAULT_CONFIG = {
@@ -24,6 +25,7 @@ DEFAULT_CONFIG = {
 	"headless": True,
 	"num_searches": 10,
 	"timeout": 10,
+	"page_wait": DEFAULT_PAGE_WAIT,
 	"do_searches": True,
 	"do_offers": False,
 	"do_leetcode": False,
@@ -134,6 +136,7 @@ class BingPointsApp(tk.Tk):
 			"headless": tk.BooleanVar(value=self.config.get("headless")),
 			"num_searches": tk.IntVar(value=self.config.get("num_searches")),
 			"timeout": tk.IntVar(value=self.config.get("timeout")),
+			"page_wait": tk.IntVar(value=self.config.get("page_wait")),
 			"do_searches": tk.BooleanVar(value=self.config.get("do_searches")),
 			"do_offers": tk.BooleanVar(value=self.config.get("do_offers")),
 			"do_leetcode": tk.BooleanVar(value=self.config.get("do_leetcode")),
@@ -173,6 +176,13 @@ class BingPointsApp(tk.Tk):
 				config["num_searches"] = max(1, min(int(config["num_searches"]), MAX_SEARCHES))
 			except (TypeError, ValueError):
 				config["num_searches"] = DEFAULT_CONFIG["num_searches"]
+			try:
+				config["page_wait"] = max(0, min(int(config["page_wait"]), 60))
+			except (TypeError, ValueError):
+				config["page_wait"] = DEFAULT_CONFIG["page_wait"]
+			# A saved config can carry %USERPROFILE%/$HOME so it is shareable between machines.
+			for key in PATH_KEYS:
+				config[key] = paths.expand(config.get(key))
 			return config
 		except json.JSONDecodeError:
 			logging.error("Failed to decode config.json. Using defaults.")
@@ -182,6 +192,8 @@ class BingPointsApp(tk.Tk):
 		"""Saves current settings from UI to config.json."""
 		logging.info("Saving configuration...")
 		current_config = {key: var.get() for key, var in self.vars.items() if key != "status"}
+		for key in PATH_KEYS:
+			current_config[key] = paths.portable(current_config[key])
 		try:
 			with open(CONFIG_FILE, 'w') as f:
 				json.dump(current_config, f, indent=4)
@@ -289,6 +301,10 @@ class BingPointsApp(tk.Tk):
 
 		ttk.Label(numeric_frame, text="Page Timeout (sec):").pack(side="left", padx=5)
 		ttk.Spinbox(numeric_frame, from_=5, to=60, width=5, textvariable=self.vars["timeout"]).pack(side="left", padx=5)
+
+		ttk.Label(numeric_frame, text="Page Wait (sec):").pack(side="left", padx=5)
+		self.page_wait_spinbox = ttk.Spinbox(numeric_frame, from_=0, to=60, width=5, textvariable=self.vars["page_wait"])
+		self.page_wait_spinbox.pack(side="left", padx=5)
 
 		# --- Info Note ---
 		info_labels = ttk.Frame(main_frame)
@@ -426,7 +442,7 @@ class BingPointsApp(tk.Tk):
 		self._edge_check_job = None
 		messages = []
 		if self.vars["force_close_edge"].get():
-			messages.append("Force-close closes every Edge window using this profile's user data folder, including unsaved tabs.")
+			messages.append("Force-close closes every Edge window using this profile's user data folder, including unsaved tabs. Edge is asked to exit normally first; a window that does not close is force-closed.")
 		warning = edge_settings.summary(self.vars["profile_path"].get())
 		if warning:
 			messages.append(warning)
@@ -701,6 +717,8 @@ class BingPointsApp(tk.Tk):
 		self.summary = ""
 		self.cancel_event.clear()
 		self.thread_config = {key: var.get() for key, var in self.vars.items() if key != "status"}
+		for key in PATH_KEYS:
+			self.thread_config[key] = paths.expand(self.thread_config[key])
 		self.run_active = True
 		
 		bot_thread = threading.Thread(target=self.run_bot_logic, daemon=True)

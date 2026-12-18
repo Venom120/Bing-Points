@@ -11,10 +11,12 @@ An alternative engine built on the [agent-browser](https://github.com/vercel-lab
 
 ## Before you run
 
-* **Close Edge first:** every Edge window using the selected profile must be closed, or the run stops with a profile error. Tick **Force-close Edge** in the Browser box to close those processes automatically (it also closes unsaved tabs). The selected folder may be the user data root or a profile folder; a profile folder is passed on as `--user-data-dir=<parent> --profile-directory=<name>`, so the bot uses your real profile instead of creating a nested one.
+* **Close Edge first:** every Edge window using the selected profile must be closed, or the run stops with a profile error. Tick **Force-close Edge** in the Browser box to close those processes automatically: Edge is asked to exit normally so it can flush its profile, and only a window that does not close is force-closed (unsaved tabs are lost either way). The selected folder may be the user data root or a profile folder; a profile folder is launched with its parent as the user data folder (or Edge's normal default folder) and `--profile-directory=<name>`, so the bot uses your real profile instead of creating a nested one. Do not open Edge with that profile while a run is active; two Edge instances writing one profile can corrupt it.
+* **Approval-mode debugging:** Edge refuses `--remote-debugging-port` / `--remote-debugging-pipe` on its default `User Data` folder, and using a different folder disables app-bound cookie decryption (which signs the profile out). This engine instead launches Edge normally on your profile with Edge's approval-mode preference enabled for the run only. Edge shows an **Allow remote debugging?** prompt for the bot's connection; the engine accepts it automatically on Windows, attaches `agent-browser` over `--cdp`, closes Edge normally at the end, and restores the preference. On other systems accept the prompt yourself. Edge must be recent enough to support approval-mode remote debugging, and a policy must not disable it.
 * **Background Edge:** if Startup boost or background apps are on, Edge can keep holding the profile after its window closes. The app shows a red warning; turn both off in `edge://settings/system`.
 * **Sign in beforehand** with your normal Edge. Google refuses sign-in inside an automated browser. If a sign-in or human check appears, solve it yourself in the bot's window and press **Yes**; the bot never solves it.
 * **Search points are capped.** Bing gives 3 points per search up to 60 per day in India. The bot reads today's counter from the flyout, logs it, and stops searching once the cap is reached.
+* **Page wait and scroll.** Each search result page is left open for the **Page Wait (sec)** setting. The first 2 result pages are scrolled down a little, because Bing does not credit searches without reader interaction.
 
 ## Files
 
@@ -86,6 +88,9 @@ flowchart LR
 ```
 
 * The session is named `bing-points`, so other agent-browser sessions are never touched.
+* Edge is launched normally on the real profile (no remote-debugging switches and no temporary directory link). The engine temporarily enables `devtools.remote_debugging.user-enabled` in Edge's `Local State`, clears any stale `DevToolsActivePort`, waits for the port file, auto-accepts Edge's own `Allow remote debugging?` prompt via Windows UI Automation, and passes the resulting `ws://127.0.0.1:<port>/devtools/browser/<guid>` to the CLI as `--cdp`. Because each new WebSocket connection can prompt again, the approval watcher stays active for the whole run. The original preference value and other `Local State` changes are restored when the run ends, including after failures or cancellation.
+* When **Run Headless** is ticked, Edge is still a headed process with its window moved off-screen: Edge's approval prompt needs a browser window to exist. The off-screen window can still be shown for a human check or sign-in.
+* `agent-browser close` only disconnects from an external CDP browser, so the engine sends Edge `Browser.close` through the CDP endpoint, which shuts Edge down cleanly even with background apps enabled. If that fails, it falls back to asking Edge's process to exit normally (force-closing it only if it does not exit), allowing Edge to flush its profile before the next normal launch.
 * On Windows the native `.exe` is used instead of the npm `.cmd` shim, so search terms never pass through `cmd.exe`.
 * Output goes to a temp file rather than a pipe, because the daemon can inherit and hold pipes open. stderr is captured too and logged at debug level (profile switches and launch warnings only appear there).
 * A slow page load is logged and tolerated; callers wait for what they need.

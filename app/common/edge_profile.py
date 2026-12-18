@@ -16,3 +16,25 @@ def resolve(path):
 	if os.path.isfile(os.path.join(path, "Preferences")) and os.path.isfile(os.path.join(parent, "Local State")):
 		return parent, os.path.basename(path)
 	return path, None
+
+
+def default_user_data_dir():
+	"""Edge's real default user data folder for the current OS."""
+	if os.name == "nt":
+		base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+		return os.path.join(base, "Microsoft", "Edge", "User Data")
+	return os.path.expanduser("~/.config/microsoft-edge")
+
+
+def _normalize(path):
+	return os.path.normcase(os.path.normpath(os.path.abspath(os.path.expandvars(str(path)))))
+
+
+def canonical_user_data_dir(path):
+	"""Real (symlink-resolved, case-normalized) user data folder for a path."""
+	return os.path.normcase(os.path.realpath(_normalize(path)))
+
+
+def is_default_user_data_dir(path):
+	"""True when path is Edge's real default User Data folder."""
+	return canonical_user_data_dir(path) == canonical_user_data_dir(default_user_data_dir())

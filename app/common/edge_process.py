@@ -1,9 +1,11 @@
-"""Finds and force-closes Edge processes that use the selected profile.
+"""Finds and closes Edge processes that use the selected profile.
 
 A Chromium profile belongs to one `--user-data-dir`. Edge may keep that
 directory locked after its last window closes, so the next engine start fails
 with "Lock file can not be created". The GUI can opt into closing those
-processes before and after a run. Only Edge browser processes are matched;
+processes before and after a run. Edge is asked to exit normally first, so it
+flushes cookies, history and logins; a process that does not exit is
+force-killed as a last resort. Only Edge browser processes are matched;
 renderer and utility children are closed together with their parent process.
 """
 import json
@@ -32,7 +34,7 @@ ConvertTo-Json -InputObject $items -Compress
 
 
 def _normalize(path):
-	return os.path.normcase(os.path.normpath(os.path.expandvars(str(path))))
+	return edge_profile.canonical_user_data_dir(path)
 
 
 def _default_user_data():
@@ -116,16 +118,81 @@ def _list_processes():
 	return _windows_processes() if os.name == "nt" else _posix_processes()
 
 
+def user_data_processes(user_data_dir):
+	"""PIDs of Edge browser processes that use a user data folder."""
+	if not user_data_dir or not os.path.isdir(user_data_dir):
+		return []
+	wanted = _normalize(user_data_dir)
+	return [p["pid"] for p in _list_processes() if _normalize(p["user_data_dir"]) == wanted]
+
+
 def profile_processes(profile_path):
 	"""PIDs of Edge browser processes that use the selected profile's user data folder."""
 	if not profile_path or not os.path.isdir(profile_path):
 		return []
 	user_data_dir, _ = edge_profile.resolve(profile_path)
-	wanted = _normalize(user_data_dir)
-	return [p["pid"] for p in _list_processes() if _normalize(p["user_data_dir"]) == wanted]
+	return user_data_processes(user_data_dir)
 
 
-def _kill(pid):
+def _is_running(pid):
+	"""True while the process exists. A failed check counts as still running."""
+	if os.name == "nt":
+		try:
+			result = subprocess.run(
+				["tasklist", "/FI", f"PID eq {pid}", "/FI", "IMAGENAME eq msedge.exe", "/NH"],
+				capture_output=True, text=True, errors="replace", timeout=10, creationflags=NO_WINDOW,
+			)
+		except (OSError, subprocess.SubprocessError):
+			return True
+		for line in result.stdout.splitlines():
+			columns = line.split()
+			if len(columns) > 1 and columns[1] == str(pid):
+				return True
+		return False
+
+	try:
+		os.kill(pid, 0)
+	except ProcessLookupError:
+		return False
+	except OSError:
+		return True
+	return True
+
+
+def _wait_for_exit(pid, timeout=10.0):
+	"""Waits for a process to exit. True if it is gone by the deadline."""
+	end = time.monotonic() + timeout
+	while time.monotonic() < end:
+		if not _is_running(pid):
+			return True
+		time.sleep(0.2)
+	return not _is_running(pid)
+
+
+def _request_close(pid):
+	"""Asks Edge to exit normally so it can flush cookies, history and logins."""
+	if os.name == "nt":
+		try:
+			result = subprocess.run(
+				["taskkill", "/T", "/PID", str(pid)],
+				stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+				timeout=20, creationflags=NO_WINDOW,
+			)
+			return result.returncode == 0
+		except (OSError, subprocess.SubprocessError):
+			return False
+
+	try:
+		os.kill(pid, signal.SIGTERM)
+		return True
+	except ProcessLookupError:
+		return True
+	except OSError:
+		return False
+
+
+def _force_kill(pid):
+	"""Last resort: kill the process tree without letting Edge finish its writes."""
 	if os.name == "nt":
 		try:
 			result = subprocess.run(
@@ -138,26 +205,32 @@ def _kill(pid):
 			return False
 
 	try:
-		os.kill(pid, signal.SIGTERM)
+		os.kill(pid, signal.SIGKILL)
 	except ProcessLookupError:
 		return True
 	except OSError:
 		return False
-	for _ in range(30):
-		try:
-			os.kill(pid, 0)
-		except ProcessLookupError:
-			return True
-		except OSError:
-			return True
-		time.sleep(0.1)
-	try:
-		os.kill(pid, signal.SIGKILL)
-	except ProcessLookupError:
-		pass
-	except OSError:
-		return False
 	return True
+
+
+def _kill(pid, log=None):
+	"""Closes Edge normally first; force-kills only if it does not exit.
+
+	`taskkill /F` (or SIGKILL) can interrupt Edge while it writes its profile,
+	which corrupts databases such as Login Data and makes saved logins look
+	cleared. Asking Edge to close lets it flush and release the profile first.
+	"""
+	if _request_close(pid):
+		if _wait_for_exit(pid):
+			return True
+	elif not _is_running(pid):
+		return True
+	_log(log, f"Edge process {pid} did not close in time; force-closing it.", "warn")
+	if not _force_kill(pid):
+		return False
+	# Give Windows a moment to finish tearing the process down before the
+	# caller checks that the profile is free.
+	return _wait_for_exit(pid, timeout=2.0)
 
 
 def _log(log, message, level="info"):
@@ -169,8 +242,23 @@ def _log(log, message, level="info"):
 		logging.info(message)
 
 
+def _close_processes(pids, log):
+	"""Closes the given Edge browser processes; returns how many closed."""
+	if not pids:
+		return 0
+	_log(log, f"Closing {len(pids)} Edge process(es) using this profile...")
+	closed = sum(1 for pid in pids if _kill(pid, log))
+	if closed:
+		# Give Windows a moment to release the profile lock before the engine starts.
+		time.sleep(0.5)
+		_log(log, f"Closed {closed} Edge process(es).")
+	else:
+		_log(log, "Edge processes could not be closed. Close Edge manually.", "warn")
+	return closed
+
+
 def close_profile(profile_path, log=None):
-	"""Force-closes Edge processes using the selected profile. Returns how many were closed."""
+	"""Closes Edge processes using the selected profile. Returns how many were closed."""
 	if not profile_path or not os.path.isdir(profile_path):
 		return 0
 
@@ -181,15 +269,17 @@ def close_profile(profile_path, log=None):
 		except (OSError, subprocess.SubprocessError) as e:
 			_log(log, f"Could not find Edge processes for this profile: {e}", "warn")
 			return 0
-		if not pids:
-			return 0
+		return _close_processes(pids, log)
 
-		_log(log, f"Closing {len(pids)} Edge process(es) using this profile...")
-		closed = sum(1 for pid in pids if _kill(pid))
-		if closed:
-			# Give Windows a moment to release the profile lock before the engine starts.
-			time.sleep(0.5)
-			_log(log, f"Closed {closed} Edge process(es).")
-		else:
-			_log(log, "Edge processes could not be closed. Close Edge manually.", "warn")
-		return closed
+
+def close_user_data(user_data_dir, log=None):
+	"""Closes Edge processes using a user data folder. Returns how many were closed."""
+	if not user_data_dir or not os.path.isdir(user_data_dir):
+		return 0
+	with CLOSE_LOCK:
+		try:
+			pids = user_data_processes(user_data_dir)
+		except (OSError, subprocess.SubprocessError) as e:
+			_log(log, f"Could not find Edge processes for this profile: {e}", "warn")
+			return 0
+		return _close_processes(pids, log)

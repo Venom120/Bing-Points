@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from common import edge_process, edge_settings
+from common import edge_process, edge_profile, edge_settings
 
 
 def make_profile(root, name="Profile 2", local_state=None):
@@ -32,6 +32,18 @@ class EdgeProcessTests(unittest.TestCase):
 				{"pid": 11, "user_data_dir": os.path.join(root, "Other")},
 			]):
 				self.assertEqual(edge_process.profile_processes(profile), [10])
+
+	def test_processes_on_the_profile_folder_match_its_user_data_dir(self):
+		with tempfile.TemporaryDirectory() as root:
+			profile = make_profile(root)
+			other = os.path.join(root, "Other")
+			os.makedirs(other)
+			with mock.patch.object(edge_process, "_list_processes", return_value=[
+				{"pid": 10, "user_data_dir": root},
+				{"pid": 11, "user_data_dir": other},
+			]):
+				self.assertEqual(edge_process.profile_processes(profile), [10])
+				self.assertEqual(edge_process.user_data_processes(root), [10])
 
 	def test_switch_value_handles_quoted_and_unquoted_paths(self):
 		quoted = r'msedge.exe --user-data-dir="C:\A B\User Data" --profile-directory=Profile 2'
@@ -93,6 +105,74 @@ class EdgeProcessTests(unittest.TestCase):
 				self.assertEqual(edge_process.close_profile(profile, log), 0)
 			self.assertIn("no powershell", log.call_args[0][0])
 			self.assertEqual(log.call_args[0][1], "warn")
+
+
+class GracefulCloseTests(unittest.TestCase):
+	"""Force-close must ask Edge to exit first so it can flush its profile."""
+
+	def test_kill_asks_edge_to_close_before_force_killing(self):
+		with mock.patch.object(edge_process, "_request_close") as request, \
+				mock.patch.object(edge_process, "_wait_for_exit", return_value=True) as wait, \
+				mock.patch.object(edge_process, "_force_kill") as force:
+			self.assertTrue(edge_process._kill(10))
+		request.assert_called_once_with(10)
+		wait.assert_called_once_with(10)
+		force.assert_not_called()
+
+	def test_kill_force_kills_only_after_the_graceful_close_times_out(self):
+		log = mock.Mock()
+		with mock.patch.object(edge_process, "_request_close") as request, \
+				mock.patch.object(edge_process, "_wait_for_exit", side_effect=[False, True]) as wait, \
+				mock.patch.object(edge_process, "_force_kill", return_value=True) as force:
+			self.assertTrue(edge_process._kill(10, log))
+		request.assert_called_once_with(10)
+		self.assertEqual(wait.call_args_list, [mock.call(10), mock.call(10, timeout=2.0)])
+		force.assert_called_once_with(10)
+		log.assert_any_call("Edge process 10 did not close in time; force-closing it.", "warn")
+
+	def test_kill_reports_failure_when_even_the_force_kill_fails(self):
+		with mock.patch.object(edge_process, "_request_close"), \
+				mock.patch.object(edge_process, "_wait_for_exit", side_effect=[False, False]), \
+				mock.patch.object(edge_process, "_force_kill", return_value=False):
+			self.assertFalse(edge_process._kill(10, mock.Mock()))
+
+	def test_graceful_close_does_not_use_the_force_switch(self):
+		run = mock.Mock(return_value=mock.Mock(returncode=0))
+		with mock.patch.object(edge_process.os, "name", "nt"), \
+				mock.patch.object(edge_process.subprocess, "run", run):
+			self.assertTrue(edge_process._request_close(10))
+		self.assertEqual(run.call_args[0][0], ["taskkill", "/T", "/PID", "10"])
+
+	def test_force_kill_uses_the_force_switch(self):
+		run = mock.Mock(return_value=mock.Mock(returncode=0))
+		with mock.patch.object(edge_process.os, "name", "nt"), \
+				mock.patch.object(edge_process.subprocess, "run", run):
+			self.assertTrue(edge_process._force_kill(10))
+		self.assertEqual(run.call_args[0][0], ["taskkill", "/F", "/T", "/PID", "10"])
+
+	def test_is_running_reads_the_tasklist_output(self):
+		found = mock.Mock(returncode=0, stdout="msedge.exe                    10 Console                    1    100,000 K\n")
+		missing = mock.Mock(returncode=0, stdout="INFO: No tasks are running which match the specified criteria.\n")
+		with mock.patch.object(edge_process.os, "name", "nt"), \
+				mock.patch.object(edge_process.subprocess, "run", return_value=found):
+			self.assertTrue(edge_process._is_running(10))
+		with mock.patch.object(edge_process.os, "name", "nt"), \
+				mock.patch.object(edge_process.subprocess, "run", return_value=missing):
+			self.assertFalse(edge_process._is_running(10))
+
+	def test_wait_for_exit_polls_until_the_process_is_gone(self):
+		with mock.patch.object(edge_process, "_is_running", side_effect=[True, True, False]) as running, \
+				mock.patch.object(edge_process.time, "sleep") as sleep, \
+				mock.patch.object(edge_process.time, "monotonic", side_effect=[0, 1, 2, 3]):
+			self.assertTrue(edge_process._wait_for_exit(10, timeout=10))
+		self.assertEqual(running.call_count, 3)
+		self.assertEqual(sleep.call_count, 2)
+
+	def test_wait_for_exit_times_out(self):
+		with mock.patch.object(edge_process, "_is_running", return_value=True), \
+				mock.patch.object(edge_process.time, "sleep"), \
+				mock.patch.object(edge_process.time, "monotonic", side_effect=[0, 0.5, 1.5]):
+			self.assertFalse(edge_process._wait_for_exit(10, timeout=1))
 
 
 class EdgeSettingsTests(unittest.TestCase):

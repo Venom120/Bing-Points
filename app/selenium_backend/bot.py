@@ -16,7 +16,7 @@ from selenium.webdriver.edge.service import Service
 from webdriver_manager.microsoft import EdgeChromiumDriverManager
 from selenium.common.exceptions import SessionNotCreatedException, TimeoutException
 
-from common import edge_profile
+from common import DEFAULT_PAGE_WAIT, SCROLL_PAGES, SCROLL_PIXELS, edge_profile
 from common.leetcode_api import fetch_python_solution, get_daily_question
 from .driver import ensure_edge_driver
 
@@ -408,7 +408,7 @@ class SeleniumBot:
 				time.sleep(random.uniform(0.0, 1.0))
 				search_box.send_keys(Keys.RETURN)
 				self.log_status(f"Searched for '{search_term}'.")
-				time.sleep(random.uniform(3, 5))
+				self.wait_on_results(i < SCROLL_PAGES, max(0, self.thread_config.get("page_wait", DEFAULT_PAGE_WAIT)))
 
 			except Exception as e:
 				self.log_status(f"Error during search for '{search_term}': {e}", "warn")
@@ -419,6 +419,19 @@ class SeleniumBot:
 					self.driver.close()
 				self.driver.switch_to.window(initial_tab)
 				time.sleep(0.5)
+
+	def wait_on_results(self, scroll, page_wait):
+		"""Waits on a results page; the first few pages scroll down a little like a reader."""
+		if not scroll:
+			time.sleep(page_wait)
+			return
+		scroll_at = min(1.5, page_wait / 2)
+		time.sleep(scroll_at)
+		try:
+			self.driver.execute_script("window.scrollBy(0, arguments[0]);", random.randint(*SCROLL_PIXELS))
+		except Exception as e:
+			self.log_status(f"Could not scroll the search page: {e}", "warn")
+		time.sleep(max(0, page_wait - scroll_at))
 
 	def find_offer(self):
 		"""Finds clickable offer elements in the offers flyout."""

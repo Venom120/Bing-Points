@@ -5,7 +5,10 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
+
+from common import edge_devtools
 
 SESSION = "bing-points"
 INSTALL_COMMAND = "npm i -g agent-browser"
@@ -68,13 +71,16 @@ def ensure_cli(ui, log):
 
 
 class AgentBrowser:
-	def __init__(self, path, executable, profile, cancel_event, profile_directory=None):
+	def __init__(self, path, executable, user_data_dir, cancel_event, profile_directory=None, log=None):
 		self.path = path
 		self.executable = executable
-		self.profile = profile
+		self.profile = user_data_dir
 		self.profile_directory = profile_directory  # a profile inside `profile`, e.g. "Profile 2"
 		self.cancel_event = cancel_event
+		self.log = log
 		self.headed = None  # None = no browser open
+		self.edge = None
+		self._close_lock = threading.Lock()
 
 	def run(self, *args, timeout=60, stdin=None, options=()):
 		"""Runs one command and returns its `data` object."""
@@ -107,18 +113,17 @@ class AgentBrowser:
 		return reply.get("data") or {}
 
 	def start(self, url, headed):
-		"""(Re)launches the browser on the configured profile and opens url."""
+		"""(Re)launches Edge on the configured profile and opens url."""
 		self.close()
-		options = ["--executable-path", self.executable, "--profile", self.profile]
-		if self.profile_directory:
-			options += ["--args", f"--profile-directory={self.profile_directory}"]
-		if headed:
-			options.append("--headed")
-		self.headed = headed
+		edge = edge_devtools.ApprovedEdge(self.executable, self.profile, self.profile_directory)
+		self.edge = edge
 		try:
-			# a launch failure must stop the run: later commands would start a browser without this profile
-			self.run("open", "about:blank", options=options)
-		except BrowserError as e:
+			# Edge is launched normally on the real profile; agent-browser attaches over
+			# approval-mode CDP, so the profile's app-bound cookies stay encrypted.
+			ws_url = edge.launch(headed=headed)
+			self.headed = headed
+			self.run("open", "about:blank", options=["--cdp", ws_url])
+		except (edge_devtools.SetupError, BrowserError) as e:
 			self.close()
 			raise BrowserError(f"Could not start Edge with this profile. Close every Edge window that uses it, then retry.\n{e}")
 		self.open(url)
@@ -155,10 +160,30 @@ class AgentBrowser:
 		return self.run("tab", "list").get("tabs", [])
 
 	def close(self):
-		if self.headed is None:
-			return
-		self.headed = None
-		try:
-			self.run("close", timeout=20)
-		except BrowserError as e:
-			logging.debug(f"Error while closing browser: {e}")
+		"""Closes the browser. True when no browser is left running."""
+		with self._close_lock:
+			return self._close_locked()
+
+	def _close_locked(self):
+		if self.headed is None and self.edge is None:
+			return True
+		cli_ok = True
+		if self.headed is not None:
+			try:
+				self.run("close", timeout=20)
+			except BrowserError as e:
+				logging.debug(f"Error while closing browser: {e}")
+				cli_ok = False
+		if self.edge is not None:
+			# agent-browser only disconnects from an external CDP browser, so Edge
+			# itself is closed here (gracefully first, so it flushes its profile).
+			if self.edge.close(self.log):
+				self.edge = None
+				closed = True
+			else:
+				closed = False
+		else:
+			closed = cli_ok
+		if closed:
+			self.headed = None
+		return closed

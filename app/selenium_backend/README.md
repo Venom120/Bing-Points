@@ -4,7 +4,7 @@ The default engine. It drives Microsoft Edge with Selenium and `msedgedriver`. B
 
 ## Requirements
 
-* Microsoft Edge, signed in to Microsoft (and LeetCode, for the LeetCode bot) in the profile set as **Profile Path**. The path may be the user data folder or a profile folder; a profile folder is launched as `--user-data-dir=<parent> --profile-directory=<name>`. Close every Edge window using it before running, or tick **Force-close Edge** in the Browser box. If Edge's Startup boost or background apps are on, the app shows a red warning; turn them off in `edge://settings/system`.
+* Microsoft Edge, signed in to Microsoft (and LeetCode, for the LeetCode bot) in the profile set as **Profile Path**. The path may be the user data folder or a profile folder; a profile folder is launched as `--user-data-dir=<parent> --profile-directory=<name>`. Close every Edge window using it before running, or tick **Force-close Edge** in the Browser box (Edge is asked to exit normally first; only a window that does not close is force-closed). If Edge's Startup boost or background apps are on, the app shows a red warning; turn them off in `edge://settings/system`.
 * `msedgedriver`, matching your Edge version. It is downloaded automatically when missing or mismatched (see below).
 * Python packages from `req.txt` (`selenium`, `webdriver-manager`, `pyperclip`, ...).
 
@@ -33,7 +33,7 @@ flowchart TD
   I --> Z
 ```
 
-Cancel is checked between steps; the browser is closed through the UI's closer.
+Cancel is checked between steps; the browser is closed through the UI's closer. Each search result page is left open for the **Page Wait (sec)** setting, and the first 2 result pages are scrolled down a little so Bing counts them as reader activity.
 
 ## LeetCode flow
 

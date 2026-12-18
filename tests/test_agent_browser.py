@@ -1,4 +1,6 @@
 """agent-browser engine with the CLI mocked. Run: .venv/Scripts/python -m unittest tests.test_agent_browser"""
+import contextlib
+import json
 import os
 import subprocess
 import tempfile
@@ -8,7 +10,7 @@ from unittest import mock
 
 import agent_browser_backend as engine
 from agent_browser_backend import bing, cli, leetcode
-from common import MAX_SEARCHES, edge_profile
+from common import MAX_SEARCHES, edge_devtools, edge_profile
 
 CONFIG = {"binary_path": "", "profile_path": ".", "do_searches": True, "do_offers": False, "do_leetcode": False,
 	"headless": True, "timeout": 1, "num_searches": 1}
@@ -76,10 +78,40 @@ class CliTests(unittest.TestCase):
 		with mock.patch.object(engine, "ensure_cli", return_value="ab"), \
 				mock.patch.object(engine, "find_edge", return_value="edge"), \
 				mock.patch.object(engine, "AgentBrowser", return_value=b), \
+				mock.patch.object(engine.edge_devtools, "ensure_profile_closed"), \
+				mock.patch.object(engine.edge_devtools, "approval_mode", lambda _: contextlib.nullcontext()), \
 				mock.patch.object(engine, "run_bing", side_effect=cli.Cancelled()):
 			engine.run(CONFIG, log, threading.Event(), mock.MagicMock())
 		b.close.assert_called_once()
 		log.assert_called_with("Run cancelled.")
+
+	def test_failed_browser_close_frees_edge_before_the_run_setting_is_restored(self):
+		b = mock.MagicMock()
+		b.close.return_value = False
+		with mock.patch.object(engine, "ensure_cli", return_value="ab"), \
+				mock.patch.object(engine, "find_edge", return_value="edge"), \
+				mock.patch.object(engine, "AgentBrowser", return_value=b), \
+				mock.patch.object(engine.edge_devtools, "ensure_profile_closed"), \
+				mock.patch.object(engine.edge_devtools, "approval_mode", lambda _: contextlib.nullcontext()), \
+				mock.patch.object(engine, "run_bing"), \
+				mock.patch.object(engine.edge_process, "close_profile") as close:
+			engine.run(CONFIG, mock.Mock(), threading.Event(), mock.MagicMock())
+		close.assert_called_once()
+		self.assertEqual(close.call_args[0][0], CONFIG["profile_path"])
+
+	def test_close_returns_false_when_edge_could_not_be_closed(self):
+		b = browser()
+		b.headed = True
+		b.edge = mock.MagicMock()
+		b.edge.close.return_value = False
+		with mock.patch.object(b, "run"):
+			self.assertFalse(b.close())
+		self.assertTrue(b.headed)  # a failed close can be retried
+		b.edge.close.return_value = True
+		with mock.patch.object(b, "run"):
+			self.assertTrue(b.close())
+		self.assertIsNone(b.headed)
+		self.assertIsNone(b.edge)
 
 	def test_failure_message_keeps_cli_stderr(self):
 		def fake(command, stdout, stderr, **kwargs):
@@ -108,6 +140,14 @@ class EdgeProfileTests(unittest.TestCase):
 			open(os.path.join(root, "Preferences"), "w").close()
 			self.assertEqual(edge_profile.resolve(root), (os.path.normpath(root), None))
 
+	def test_default_user_data_dir_detection(self):
+		with tempfile.TemporaryDirectory() as root:
+			with mock.patch.object(edge_profile, "default_user_data_dir", return_value=root):
+				self.assertTrue(edge_profile.is_default_user_data_dir(root))
+				self.assertTrue(edge_profile.is_default_user_data_dir(root + os.sep + "."))
+			with mock.patch.object(edge_profile, "default_user_data_dir", return_value=os.path.join(root, "other")):
+				self.assertFalse(edge_profile.is_default_user_data_dir(root))
+
 
 class ProfileTests(unittest.TestCase):
 	def test_missing_profile_never_starts_browser(self):
@@ -125,31 +165,112 @@ class ProfileTests(unittest.TestCase):
 			profile = os.path.join(root, "Profile 2")
 			os.makedirs(profile)
 			open(os.path.join(profile, "Preferences"), "w").close()
-			open(os.path.join(root, "Local State"), "w").close()
+			with open(os.path.join(root, "Local State"), "w", encoding="utf-8") as f:
+				f.write("{}")
 			config = dict(CONFIG, profile_path=profile, do_searches=False, do_offers=False, do_leetcode=False)
 			with mock.patch.object(engine, "ensure_cli", return_value="ab"), \
 					mock.patch.object(engine, "find_edge", return_value="edge"), \
-					mock.patch.object(engine, "AgentBrowser") as launched:
+					mock.patch.object(engine, "AgentBrowser") as launched, \
+					mock.patch.object(engine.edge_devtools, "ensure_profile_closed"):
 				engine.run(config, mock.Mock(), threading.Event(), ui)
-			launched.assert_called_once_with("ab", "edge", os.path.normpath(root), mock.ANY, "Profile 2")
+			launched.assert_called_once_with("ab", "edge", os.path.normpath(root), mock.ANY, "Profile 2", mock.ANY)
 
-	def test_profile_directory_reaches_the_launch_options(self):
-		b = cli.AgentBrowser("ab.exe", "edge.exe", "user-data", threading.Event(), "Profile 2")
-		with mock.patch.object(b, "run") as run:
+	def test_default_user_data_folder_uses_approval_mode_without_an_alias(self):
+		ui = mock.MagicMock()
+		with tempfile.TemporaryDirectory() as root:
+			profile = os.path.join(root, "Profile 2")
+			os.makedirs(profile)
+			open(os.path.join(profile, "Preferences"), "w").close()
+			local_state = os.path.join(root, "Local State")
+			with open(local_state, "w", encoding="utf-8") as f:
+				f.write('{"profile": {"last_used": "Profile 2"}}')
+			seen = {}
+
+			def make_browser(path, executable, user_data_dir, cancel_event, profile_directory, log):
+				with open(local_state, encoding="utf-8") as f:
+					data = json.load(f)
+				seen.update(
+					user_data_dir=user_data_dir,
+					profile_directory=profile_directory,
+					pref=data["devtools"]["remote_debugging"]["user-enabled"],
+				)
+				return mock.MagicMock()
+
+			config = dict(CONFIG, profile_path=profile, do_searches=False, do_offers=False, do_leetcode=False)
+			with mock.patch.object(engine, "ensure_cli", return_value="ab"), \
+					mock.patch.object(engine, "find_edge", return_value="edge"), \
+					mock.patch.object(engine, "AgentBrowser", side_effect=make_browser), \
+					mock.patch.object(engine.edge_devtools, "ensure_profile_closed"):
+				engine.run(config, mock.Mock(), threading.Event(), ui)
+			self.assertEqual(seen["user_data_dir"], os.path.normpath(root))
+			self.assertEqual(seen["profile_directory"], "Profile 2")
+			self.assertTrue(seen["pref"])
+			with open(local_state, encoding="utf-8") as f:
+				after = json.load(f)
+			self.assertEqual(after, {"profile": {"last_used": "Profile 2"}})
+
+	def test_running_edge_is_reported_before_local_state_is_changed(self):
+		ui = mock.MagicMock()
+		with tempfile.TemporaryDirectory() as root:
+			profile = os.path.join(root, "Profile 2")
+			os.makedirs(profile)
+			open(os.path.join(profile, "Preferences"), "w").close()
+			local_state = os.path.join(root, "Local State")
+			with open(local_state, "w", encoding="utf-8") as f:
+				f.write('{"profile": {"last_used": "Profile 2"}}')
+			config = dict(CONFIG, profile_path=profile, do_searches=False, do_offers=False, do_leetcode=False)
+			with mock.patch.object(engine, "ensure_cli", return_value="ab"), \
+					mock.patch.object(engine, "find_edge", return_value="edge"), \
+					mock.patch.object(engine, "AgentBrowser") as launched, \
+					mock.patch.object(engine.edge_devtools, "approval_mode") as approval, \
+					mock.patch.object(
+						engine.edge_devtools, "ensure_profile_closed",
+						side_effect=edge_devtools.EdgeAlreadyRunning("Edge is already running with this profile."),
+					):
+				engine.run(config, mock.Mock(), threading.Event(), ui)
+			launched.assert_not_called()
+			approval.assert_not_called()
+			self.assertIn("Close every Edge window", ui.show_error.call_args[0][1])
+			with open(local_state, encoding="utf-8") as f:
+				self.assertEqual(json.load(f), {"profile": {"last_used": "Profile 2"}})
+
+	def test_profile_directory_is_launched_and_cli_attaches_over_external_cdp(self):
+		b = cli.AgentBrowser("ab.exe", "edge.exe", "user-data", threading.Event(), "Profile 2", mock.Mock())
+		ws = "ws://127.0.0.1:9222/devtools/browser/guid"
+		edge = mock.MagicMock()
+		edge.launch.return_value = ws
+		with mock.patch.object(cli.edge_devtools, "ApprovedEdge", return_value=edge) as cls, \
+				mock.patch.object(b, "run") as run:
 			b.start("https://www.bing.com", headed=False)
-		options = run.call_args_list[0].kwargs["options"]
-		self.assertIn("--args", options)
-		self.assertIn("--profile-directory=Profile 2", options)
+		cls.assert_called_once_with("edge.exe", "user-data", "Profile 2")
+		edge.launch.assert_called_once_with(headed=False)
+		self.assertEqual(run.call_args_list, [
+			mock.call("open", "about:blank", options=["--cdp", ws]),
+			mock.call("open", "https://www.bing.com"),
+		])
+		self.assertIs(b.edge, edge)
+		self.assertFalse(b.headed)
 
 	def test_locked_profile_stops_the_run(self):
 		b = browser()
-		def fake(*args, **kwargs):
-			if args[0] == "open":
-				raise cli.BrowserError("profile in use")
-			return {}
-		with mock.patch.object(b, "run", side_effect=fake):
+		with mock.patch.object(cli.edge_devtools, "ApprovedEdge") as cls:
+			cls.return_value.launch.side_effect = edge_devtools.EdgeAlreadyRunning("profile in use")
 			with self.assertRaisesRegex(cli.BrowserError, "Close every Edge window"):
 				b.start("https://example.com", headed=True)
+		cls.return_value.close.assert_called_once()
+		self.assertIsNone(b.edge)
+
+	def test_failed_attach_closes_the_launched_edge(self):
+		b = browser()
+		edge = mock.MagicMock()
+		edge.launch.return_value = "ws://127.0.0.1:9222/devtools/browser/guid"
+		edge.close.return_value = True
+		with mock.patch.object(cli.edge_devtools, "ApprovedEdge", return_value=edge), \
+				mock.patch.object(b, "run", side_effect=[cli.BrowserError("attach failed"), None]):
+			with self.assertRaisesRegex(cli.BrowserError, "Close every Edge window"):
+				b.start("https://example.com", headed=True)
+		edge.close.assert_called_once()
+		self.assertIsNone(b.edge)
 
 
 class SearchCapTests(unittest.TestCase):
@@ -186,6 +307,28 @@ class SearchCapTests(unittest.TestCase):
 				mock.patch.object(bing, "get_search_progress", return_value={"earned": 0, "cap": 60}):
 			bing.perform_searches(browser, 99, 1, mock.Mock())
 		trends.assert_called_once_with(browser, MAX_SEARCHES, 1, mock.ANY)
+
+	def test_page_wait_is_used_for_plain_result_pages(self):
+		browser, log = mock.MagicMock(), mock.Mock()
+		bing.wait_on_results(browser, 5, False, log)
+		browser.sleep.assert_called_once_with(5)
+		browser.run.assert_not_called()
+
+	def test_early_result_pages_wait_and_scroll(self):
+		browser, log = mock.MagicMock(), mock.Mock()
+		bing.wait_on_results(browser, 6, True, log)
+		scroll = browser.run.call_args
+		self.assertEqual(scroll.args[:2], ("scroll", "down"))
+		self.assertTrue(300 <= int(scroll.args[2]) <= 500)
+		self.assertEqual([c.args[0] for c in browser.sleep.call_args_list], [1.5, 4.5])
+
+	def test_only_first_two_search_pages_scroll(self):
+		browser = mock.MagicMock()
+		with mock.patch.object(bing, "get_trends", return_value=["a", "b", "c", "d"]), \
+				mock.patch.object(bing, "get_search_progress", return_value={"earned": 0, "cap": 60}):
+			bing.perform_searches(browser, 4, 1, mock.Mock(), page_wait=2)
+		scrolls = [c for c in browser.run.call_args_list if c.args[:1] == ("scroll",)]
+		self.assertEqual(len(scrolls), 2)
 
 
 class FakeLeetcode:
